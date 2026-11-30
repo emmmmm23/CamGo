@@ -583,7 +583,7 @@ function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip', 
   return motionClip;
 }
 
-test('motion clip records from the shutter through a 3-second countdown, takes the still at zero, and stops one second later', async t => {
+test('motion clip records from the shutter through a 3-second countdown, takes the still at zero, and stops two seconds later for a ~5-second clip', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { log, startClip } = fakeRecorder();
   mountWithClip(startClip);
@@ -601,7 +601,7 @@ test('motion clip records from the shutter through a 3-second countdown, takes t
   pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
   assert.equal(camera.hasPhoto.value, true, 'the photo is ready while the clip finishes');
   assert.equal(log.stopped, 0);
-  t.mock.timers.tick(999);
+  t.mock.timers.tick(1999);
   assert.equal(log.stopped, 0, 'keeps recording for the reaction');
   t.mock.timers.tick(1);
   await flush();
@@ -618,7 +618,7 @@ test('clip download name follows the recorded format', async t => {
   await camera.startCamera();
   const session = camera.capturePhoto();
   await flush();
-  await advanceSeconds(t, 4);
+  await advanceSeconds(t, 5);
   await session;
   pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
   await flush();
@@ -756,7 +756,7 @@ test('an empty recording is reported as unavailable and the photo stays', async 
   await advanceSeconds(t, 3);
   await session;
   pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
-  t.mock.timers.tick(1000);
+  t.mock.timers.tick(2000);
   await flush();
   assert.equal(camera.clip.value.status, 'unavailable');
   assert.equal(camera.hasPhoto.value, true);
@@ -794,7 +794,7 @@ async function shootClip(t, { shots = 1, timelapse }) {
   await flush();
   await new Promise(resolve => setImmediate(resolve));
   pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
-  t.mock.timers.tick(1000);
+  t.mock.timers.tick(2000);
   await flush();
 }
 
