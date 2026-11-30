@@ -1,0 +1,13 @@
+{
+  "name": "capturo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "php backend/artisan serve",
+    "build": "npm --prefix frontend run build",
+    "test:backend": "php backend/artisan test"
+  }
+}

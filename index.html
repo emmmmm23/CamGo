@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f7f3e8">
+  <meta name="description" content="A little retro, a little you. Meet Capturo: a free browser photo booth for retro photos, filters, and custom photo strips.">
+  <title>Capturo — A little retro. A lot of you.</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="camera" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 5l7 7-7 7"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </defs></svg>
+  <header class="site-header wrap">
+    <a class="wordmark" href="#" aria-label="Capturo home">capturo<span class="logo-dot">.</span></a>
+    <nav aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#your-style">Find your look</a><a href="#questions">Good to know</a></nav>
+    <a href="#your-style" class="header-cta">Try the looks <svg class="icon"><use href="#arrow"/></svg></a>
+  </header>
+  <main>
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">A little retro.<br>A lot of <em>you.</em></h1>
+        <p>Good company. Goofy faces. One more take.<br>Your everyday moments, with a nostalgic twist.</p>
+        <button class="button primary" data-camera><svg class="icon"><use href="#camera"/></svg> Open camera <svg class="icon arrow"><use href="#arrow"/></svg></button>
+        <span class="small-note">Free to use. No sign-up. Just you.</span>
+      </div>
+      <div class="photo-scene" aria-label="Illustrative retro photo and photo strip examples">
+        <div class="scene-caption">Less perfect. More memorable.</div>
+        <div class="instant-photo"><div class="tape" aria-hidden="true"></div><img src="assets/friends.jpg" alt="Friends enjoying an evening outdoors" fetchpriority="high"><span>the good old right now.</span></div>
+        <div class="photo-strip"><img src="assets/portrait.jpg" alt="Portrait with warm vintage tones"><img src="assets/friends.jpg" alt="Friends in a nostalgic black and white finish"><img src="assets/coast.jpg" alt="A sunny afternoon by the sea"><div class="strip-footer">capturo. <span>MEMORIES IN THE MAKING</span></div></div>
+        <div class="memory-stamp"><svg class="icon"><use href="#spark"/></svg><span>made for<br>the memories</span></div>
+        <span class="photo-footnote">Sample photos · your moments go here</span>
+      </div>
+    </section>
+    <div class="marquee" aria-label="Single photos, photo strips, retro filters, your own style"><div><span>Single snaps</span><svg class="icon"><use href="#spark"/></svg><span>Photo strips</span><svg class="icon"><use href="#spark"/></svg><span>Retro feels</span><svg class="icon"><use href="#spark"/></svg><span>Entirely yours</span><svg class="icon"><use href="#spark"/></svg></div></div>
+    <section class="how wrap" id="how-it-works">
+      <div class="section-heading"><h2>A good time.<br>In three little steps.</h2><p>No complicated setup.<br>Just a camera and a moment worth keeping.</p></div>
+      <div class="steps"><article><span class="step-number">1</span><h3>Get in the frame.</h3><p>Grab your people or take the spotlight. Open your camera and make yourself at home.</p></article><article><span class="step-number">2</span><h3>Make it feel like you.</h3><p>Explore retro looks below. Photo strips, custom frames, and finishing touches are on the way.</p></article><article><span class="step-number">3</span><h3>Keep the moment.</h3><p>Download your snap straight to your device. A little keepsake, all yours.</p></article></div>
+    </section>
+    <section class="style-section" id="your-style"><div class="style-inner wrap">
+      <div class="look-preview"><div class="preview-print" id="preview-print"><img id="look-image" src="assets/coast.jpg" alt="Coastal view demonstrating the selected photo filter" loading="lazy"><div class="print-caption"><span>somewhere i'd rather be.</span><span>capturo.</span></div></div><span class="preview-note">A little preview of the possibilities.</span></div>
+      <div class="look-controls"><h2>Same moment.<br><em>Different feeling.</em></h2><p>A warm summer memory or an old-school classic?<br>Find your kind of nostalgia.</p><fieldset><legend>Pick a filter</legend><div class="filter-options"><button class="filter-button selected" data-filter="original" aria-pressed="true">Original</button><button class="filter-button" data-filter="vintage" aria-pressed="false">Warm vintage</button><button class="filter-button" data-filter="mono" aria-pressed="false">Black & white</button><button class="filter-button" data-filter="sepia" aria-pressed="false">Sepia</button><button class="filter-button" data-filter="faded" aria-pressed="false">Faded film</button></div></fieldset>
+      <fieldset><legend>Set the mood <span>Frame color</span></legend><div class="swatches"><button class="swatch selected" style="--swatch:#fffdf4" data-color="#fffdf4" aria-label="Cream frame" aria-pressed="true"></button><button class="swatch" style="--swatch:#e9b4ae" data-color="#e9b4ae" aria-label="Rose frame" aria-pressed="false"></button><button class="swatch" style="--swatch:#c1c8aa" data-color="#c1c8aa" aria-label="Sage frame" aria-pressed="false"></button><button class="swatch" style="--swatch:#edc65a" data-color="#edc65a" aria-label="Butter yellow frame" aria-pressed="false"></button><button class="swatch" style="--swatch:#c9bfda" data-color="#c9bfda" aria-label="Lavender frame" aria-pressed="false"></button></div></fieldset><p class="look-status" id="look-status" role="status">Original · Cream frame</p></div>
+    </div></section>
+    <section class="questions wrap" id="questions"><h2>A few good things<br>to know.</h2><div class="faq-list"><details><summary>Is Capturo really free?</summary><p>Yes. The camera and landing-page previews are free to use, with no account required.</p></details><details><summary>Where do my photos go?</summary><p>Your camera photo stays in your browser until you download it to your device. Capturo does not upload your camera photos to a server.</p></details><details><summary>Can I use my phone?</summary><p>Yes. Open Capturo in a browser with camera support and allow camera access when prompted.</p></details><details><summary>Can I upload an existing photo?</summary><p>Capturo is for moments you capture here. Existing photo uploads are not available.</p></details><details><summary>Are photo strips and the full editor ready?</summary><p>Not yet. This is Capturo’s first landing page, with an interactive style preview and a simple camera for single snaps. Multi-shot strips and the full editor are the next stage.</p></details></div></section>
+    <section class="closing wrap"><svg class="icon"><use href="#spark"/></svg><h2>These are the good old days.</h2><p>Make a little something to remember them by.</p><button class="button primary" data-camera>Let's take a photo <svg class="icon"><use href="#arrow"/></svg></button></section>
+  </main>
+  <footer class="site-footer wrap"><a href="#" class="wordmark">capturo<span class="logo-dot">.</span></a><p>A little nostalgia. Made in your browser.</p><a href="#questions">Your photos stay yours <svg class="icon"><use href="#arrow"/></svg></a></footer>
+  <dialog id="camera-dialog" aria-labelledby="camera-title"><div class="dialog-heading"><h2 id="camera-title">Your moment.</h2><button class="icon-button" id="close-camera" aria-label="Close camera"><svg class="icon"><use href="#close"/></svg></button></div><p class="camera-intro">A simple single snap. More ways to capture are coming.</p><div class="camera-viewport"><video id="camera-video" autoplay playsinline muted></video><img id="captured-image" alt="Your captured photo" hidden></div><p id="camera-status" role="status">Connecting to your camera…</p><div class="camera-actions"><button class="button primary" id="capture-button" disabled>Take photo</button><button class="button secondary" id="retake-button" hidden>Retake</button><a class="button primary" id="download-button" download="capturo-moment.jpg" hidden>Download photo</a></div><p class="camera-privacy">Processed on your device. Never uploaded.</p></dialog>
+  <script src="script.js"></script>
+</body>
+</html>
