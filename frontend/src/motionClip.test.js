@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipExtension, clipSupported, pickClipFormat } from './motionClip.js';
+import { clipExtension, clipSupported, pickClipFormat, timelapseRate } from './motionClip.js';
 
 test('prefers MP4, falls back to WebM, and returns nothing when no format records', () => {
   assert.match(pickClipFormat(() => true), /^video\/mp4/);
@@ -18,4 +18,14 @@ test('download extension follows the recorder’s actual MIME type', () => {
 
 test('reports no support where MediaRecorder or canvas capture is missing', () => {
   assert.equal(clipSupported(), false);
+});
+
+test('timelapse speed fits any session into about three seconds', () => {
+  assert.equal(timelapseRate(13), 13 / 3, '4-photo session');
+  assert.equal(timelapseRate(10), 10 / 3, '3-photo session');
+  assert.equal(timelapseRate(4), 4 / 3, 'single photo');
+  assert.equal(timelapseRate(3.05), 1, 'already short enough stays real time');
+  assert.equal(timelapseRate(120), 16, 'capped at the browser playback limit');
+  assert.equal(timelapseRate(Infinity), 1);
+  assert.equal(timelapseRate(NaN), 1);
 });
