@@ -7,6 +7,7 @@ import { filterEffects, useCamera } from '../useCamera.js';
 import { recommendFilters } from '../filterRecommendations.js';
 import { formatStampDate, stripLayouts } from '../stripDesigns.js';
 import { fitGrid } from '../fitGrid.js';
+import { clipSupported } from '../motionClip.js';
 import { animate, createTimeline, spring, stagger, utils } from 'animejs';
 
 const props = defineProps({ initialFilter: { type: String, default: 'original' } });
@@ -56,10 +57,12 @@ const formats = [
 const shotCount = ref(4);
 const stripLayout = ref('strip');
 const dateStamp = ref(true);
+const motionClip = ref(false);
+const canRecordClip = clipSupported();
 const format = computed(() => formats.find(item => item.count === shotCount.value && (item.count === 1 || item.layout === stripLayout.value)));
 function chooseFormat(item) { shotCount.value = item.count; stripLayout.value = item.layout; }
 
-const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison } = useCamera(activeFilter, shotCount, stripLayout, dateStamp);
+const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison } = useCamera(activeFilter, shotCount, stripLayout, dateStamp, motionClip);
 
 const step = computed(() => hasPhoto.value ? 3 : isCapturing.value || isSaving.value ? 2 : 1);
 const layoutWords = { strip: 'strip', grid: 'grid', row: 'row' };
@@ -253,7 +256,7 @@ function showHint() { hintVisible.value = true; clearTimeout(hintTimer); hintTim
 
 let gesture;
 function onPointerDown(event) {
-  if (event.target.closest('button, a') || effectsOpen.value || layoutOpen.value || !(cameraReady.value || hasPhoto.value) || isCapturing.value) return;
+  if (event.target.closest('button, a, video.booth-clip') || effectsOpen.value || layoutOpen.value || !(cameraReady.value || hasPhoto.value) || isCapturing.value) return;
   gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, hold: hasPhoto.value ? setTimeout(startCompare, 200) : undefined };
 }
 function onPointerMove(event) {
@@ -329,6 +332,14 @@ watch(shotsTaken, (taken, previous) => {
   const slot = page.value?.querySelectorAll('.tray-slot')[taken - 1];
   if (slot) animate(slot, { scale: [.4, 1], rotate: [-25, 0], ease: bouncy });
 }, { flush: 'post' });
+// Motion clip playback is always user-triggered and ends back on the photo.
+const playingClip = ref(false);
+watch(() => clip.value?.url, () => { playingClip.value = false; });
+watch(() => clip.value?.status, status => {
+  if (status !== 'ready' || calm()) return;
+  const actions = stageFrame.value?.querySelectorAll('.clip-action');
+  if (actions?.length) animate(actions, { scale: [.85, 1], opacity: [0, 1], ease: bouncy, delay: stagger(60), onComplete: () => actions.forEach(action => action.style.removeProperty('transform')) });
+}, { flush: 'post' });
 // The finished print swings like fresh paper, and the booth throws confetti.
 watch(hasPhoto, value => {
   if (!value || calm()) return;
@@ -371,11 +382,12 @@ onBeforeUnmount(() => {
             <FilterFinish v-if="cameraReady && !hasPhoto" :filter="activeFilter" :width="video?.videoWidth || 1280" :height="video?.videoHeight || 960" :seed="shotsTaken + 1" />
             <img v-if="hasPhoto" class="booth-captured" :src="photoUrl" :alt="capturedShotCount > 1 ? `Your ${summary} with the ${selectedLook.name} filter` : `Your photo with the ${selectedLook.name} filter`" draggable="false" @load="onPrintLoad">
             <img v-if="comparing && compareUrl" class="booth-captured booth-compare" :src="compareUrl" alt="The same photos without a filter" draggable="false">
+            <video v-if="hasPhoto && playingClip && clip?.url" class="booth-clip" :src="clip.url" autoplay muted playsinline controls aria-label="Your motion clip" @ended="playingClip = false"></video>
             <img v-if="!cameraReady && !hasPhoto" class="booth-sample" src="/assets/coast.jpg" alt="Mountain lake showing a sample of your selected filter" :style="{ filter: cameraFilter }">
             <div v-if="cameraReady && !hasPhoto" class="viewfinder-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             <div v-if="countdown" class="countdown-overlay" role="status" aria-live="polite">
               <div class="countdown-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-track" cx="50" cy="50" r="45"/><circle :key="`${shotsTaken}-${countdown}`" class="ring-progress" cx="50" cy="50" r="45"/></svg><span ref="countNumber">{{ countdown }}</span></div>
-              <p>{{ countdown === 1 ? 'Say cheese!' : `Photo ${shotsTaken + 1} of ${shotCount}` }}</p>
+              <p>{{ countdown === 1 ? 'Say cheese!' : shotCount === 1 ? 'Get ready' : `Photo ${shotsTaken + 1} of ${shotCount}` }}</p>
             </div>
             <div v-if="flashKey" :key="flashKey" class="shot-flash" aria-hidden="true"></div>
           </div>
@@ -393,7 +405,16 @@ onBeforeUnmount(() => {
           <span v-else-if="hasPhoto && isSaving" class="stage-pill" aria-hidden="true">Printing…</span>
           <p class="filter-toast" :class="{ visible: filterToast }" aria-live="polite">{{ filterToast }}</p>
           <button v-if="hasPhoto && activeFilter !== 'original'" class="compare-button" :class="{ pulse: hintVisible }" type="button" @pointerdown.prevent="startCompare" @pointerup="endCompare" @pointerleave="endCompare" @keydown.space.prevent="startCompare" @keyup.space="endCompare" @keydown.enter.prevent="startCompare" @keyup.enter="endCompare"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7h4v10H5zM15 7h4v10h-4z"/></svg><span>Hold to compare</span></button>
-          <p v-if="hasPhoto && hintVisible" class="finish-hint" aria-hidden="true">{{ isCoarse ? 'Swipe for filters · hold to compare' : '← → for filters · hold to compare' }}</p>
+          <span v-if="!hasPhoto && clip?.status === 'recording'" class="rec-indicator" role="status"><i aria-hidden="true"></i>Recording clip</span>
+          <div v-if="hasPhoto && clip" class="clip-actions" aria-live="polite">
+            <template v-if="clip.status === 'ready'">
+              <button type="button" class="clip-action" :aria-pressed="playingClip" @click="playingClip = !playingClip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path v-if="!playingClip" d="M8 5v14l11-7z"/><path v-else d="M4 5h16v14H4zM8 15l3-3 2 2 3-4 2 5"/></svg>{{ playingClip ? 'Show photo' : 'Play clip' }}</button>
+              <a class="clip-action" :href="clip.url" :download="clipName()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download video</a>
+            </template>
+            <span v-else-if="clip.status === 'unavailable'" class="clip-note">Video unavailable · photo saved</span>
+            <span v-else class="clip-note">Finishing clip…</span>
+          </div>
+          <p v-if="hasPhoto && hintVisible && !clip" class="finish-hint" aria-hidden="true">{{ isCoarse ? 'Swipe for filters · hold to compare' : '← → for filters · hold to compare' }}</p>
           <div ref="confettiLayer" class="confetti-layer" aria-hidden="true"></div>
 
           <div v-if="effectsOpen" ref="effectsGrid" id="effects-grid" class="stage-overlay effects-grid" role="group" aria-label="Choose an effect" :style="{ '--cols': effectsFit.cols, '--cell-w': `${effectsFit.cellWidth}px`, '--gap': `${effectsFit.gap}px`, '--cell-ratio': effectsRatio }">
@@ -485,6 +506,11 @@ onBeforeUnmount(() => {
         </aside>
       </div>
 
+      <label v-if="!hasPhoto && shotCount === 1" class="clip-toggle">
+        <input v-model="motionClip" type="checkbox" role="switch" :disabled="!canRecordClip || isCapturing || isSaving">
+        <span class="switch" aria-hidden="true"></span>
+        <span class="clip-text"><strong>Motion clip</strong><small>{{ canRecordClip ? 'Save a short video with your photo.' : 'Video clips aren’t supported in this browser.' }}</small></span>
+      </label>
       <p class="booth-status" :class="{ urgent: confirmRetake }" role="status">{{ confirmRetake ? 'Your edit isn’t downloaded yet. Tap again to discard it.' : cameraStatus }}</p>
 
       <div class="booth-console">
@@ -505,7 +531,7 @@ onBeforeUnmount(() => {
             <button v-if="isSaving" class="download-pill" disabled>Printing…</button>
             <a v-else class="download-pill" :download="downloadName()" :href="photoUrl" @click="onDownload">{{ justSaved ? 'Saved ✓' : 'Download' }}<svg v-if="!justSaved" class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
           </template>
-          <button v-else class="shutter" :aria-label="shotCount === 1 ? 'Take photo' : `Start ${summary}`" :disabled="!cameraReady || isSaving || isCapturing" @click="shoot"><span aria-hidden="true">Snap</span></button>
+          <button v-else class="shutter" :aria-label="shotCount === 1 ? (motionClip && canRecordClip ? 'Take photo with motion clip' : 'Take photo') : `Start ${summary}`" :disabled="!cameraReady || isSaving || isCapturing" @click="shoot"><span aria-hidden="true">Snap</span></button>
         </div>
 
         <div class="console-right">
@@ -644,6 +670,28 @@ onBeforeUnmount(() => {
 .format-icon.is-strip{grid-template-columns:12px}.format-icon.is-strip i{height:6px}
 .format-icon.is-grid{grid-template-columns:repeat(2,12px)}.format-icon.is-grid i{height:9px}
 .format-icon.is-row{grid-auto-flow:column}.format-icon.is-row i{width:9px;height:12px}
+
+/* Motion clip: toggle, recording badge, and result actions */
+.clip-toggle{position:relative;z-index:1;flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:12px;min-height:44px;margin-top:6px;cursor:pointer;color:var(--cream)}
+.clip-toggle input{position:absolute;opacity:0;width:1px;height:1px}
+.clip-toggle .switch{position:relative;width:40px;height:24px;flex-shrink:0;border-radius:12px;background:#5c625c;transition:background-color .2s ease}
+.clip-toggle .switch::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fffdf4;box-shadow:0 1px 2px #0005;transition:transform .2s var(--ease-out)}
+.clip-toggle input:checked+.switch{background:var(--red)}.clip-toggle input:checked+.switch::after{transform:translateX(16px)}
+.clip-toggle input:focus-visible+.switch{outline:2px solid var(--gold);outline-offset:3px}
+.clip-toggle input:disabled+.switch,.clip-toggle input:disabled~.clip-text{opacity:.55}
+.clip-toggle:has(input:disabled){cursor:not-allowed}
+.clip-text{display:flex;flex-direction:column;gap:1px;line-height:1.3}.clip-text strong{font-size:13px;font-weight:550}.clip-text small{font-size:12px;color:#c9c4b5}
+.rec-indicator{position:absolute;top:26px;left:26px;z-index:3;display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 12px;border-radius:16px;background:#1c2a22e0;color:#fffdf4;font-size:12px;font-weight:550;letter-spacing:.04em;pointer-events:none}
+.rec-indicator i{width:10px;height:10px;border-radius:50%;background:#e5483a;box-shadow:0 0 0 3px #e5483a40;animation:rec-pulse 1.2s ease-in-out infinite}
+@keyframes rec-pulse{50%{opacity:.35}}
+.booth-viewfinder .booth-clip{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:contain;background:#000}
+.clip-actions{position:absolute;right:26px;bottom:26px;z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.clip-action{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 15px;border:1px solid #ffffff55;border-radius:22px;background:#1c2a22d0;color:#fffdf4;font-size:13px;text-decoration:none;backdrop-filter:blur(6px);transition:transform .16s var(--ease-out),border-color .15s ease}
+.clip-action:active{transform:scale(.96)}
+@media (hover:hover) and (pointer:fine){.clip-action:hover{border-color:#fffdf4}}
+.clip-action[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
+.clip-action .icon{width:16px;height:16px}
+.clip-note{display:inline-flex;align-items:center;min-height:36px;padding:0 13px;border-radius:18px;background:#1c2a22d0;color:#efe4cc;font-size:12px}
 
 /* Status line and console */
 .booth-status{position:relative;z-index:1;flex-shrink:0;margin:8px 0 0;min-height:18px;text-align:center;font-size:12px;line-height:1.5;color:#c9c4b5}
@@ -797,6 +845,10 @@ onBeforeUnmount(() => {
   .is-finishing .console-left .console-pill,.is-finishing .console-right .console-pill{width:48px;min-height:48px;padding:0;justify-content:center}
   .is-finishing .console-right{gap:8px}
   .compare-button{left:12px;bottom:12px;min-height:40px;padding:0 12px;font-size:12px}
+  .clip-actions{right:12px;bottom:12px;flex-direction:column;align-items:flex-end;gap:6px}
+  .clip-action{min-height:40px;padding:0 12px;font-size:12px}
+  .rec-indicator{top:14px;left:14px}
+  .clip-toggle{margin-top:4px;justify-content:flex-start}
   .compare-button .icon{width:16px;height:16px}
   .is-finishing .console-right .pill-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .finish-hint{display:none}
@@ -809,6 +861,7 @@ onBeforeUnmount(() => {
   .strip-design-choice{flex:0 0 104px;scroll-snap-align:start}.design-thumbnail{height:clamp(110px,18dvh,150px)}.strip-design-choice .look-tag{display:none}
 }
 @media (prefers-reduced-motion:reduce){
+  .rec-indicator i{animation:none}
   .ring-progress,.tray-slot img,.bulbs,.chasing .bulbs,.booth-viewfinder .booth-captured,.shutter:not(:disabled){animation:none}
   .shot-flash{animation-duration:.12s}
   .filter-toast{transform:translate(-50%,0)}

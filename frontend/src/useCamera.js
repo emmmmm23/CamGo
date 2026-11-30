@@ -1,9 +1,10 @@
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
 import { createStripCanvas, loadStripArtwork, stripDesigns, stripLayouts, supportsLayout } from './stripDesigns.js';
 import { filterEffects } from './photoFilters.js';
+import { clipExtension, startClipRecording } from './motionClip.js';
 export { filterEffects } from './photoFilters.js';
 
-export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false)) {
+export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording } = {}) {
   const video = ref(null);
   const cameraStatus = ref('Choose your look, then enable your camera when you’re ready.');
   const cameraReady = ref(false);
@@ -22,6 +23,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   const stripPreviews = ref([]);
   const facingMode = ref('user');
   const canSwitchCamera = ref(false);
+  // Motion clip of the current single-photo take: { status: 'recording' | 'processing' | 'ready' | 'unavailable', url?, extension? }.
+  const clip = ref(null);
   const cameraFilter = computed(() => filterEffects[activeFilter.value] || 'none');
   let stream;
   let requestId = 0;
@@ -32,6 +35,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   let designRevision = 0;
   let renderedFilter;
   let comparison;
+  let activeClip;
+  let clipTimer;
 
   const printOptions = (capture, caption = customCaption.value) => ({
     date: dateStamp.value ? capture.takenAt : null,
@@ -111,8 +116,31 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
       if (id === requestId) isStarting.value = false;
     }
   }
+  // Owned by one capture: cancelled with it, released with it, and its URL revoked when the take is discarded.
+  function discardClip() {
+    clearTimeout(clipTimer);
+    activeClip?.cancel();
+    activeClip = undefined;
+    if (clip.value?.url) URL.revokeObjectURL(clip.value.url);
+    clip.value = null;
+  }
+  async function finishClip(id, recording) {
+    if (id !== captureId || recording !== activeClip) return;
+    clip.value = { status: 'processing' };
+    let blob;
+    try { blob = await recording.stop(); } catch { /* reported below as unavailable */ }
+    if (id !== captureId || recording !== activeClip) return;
+    activeClip = undefined;
+    if (blob?.size) {
+      clip.value = { status: 'ready', url: URL.createObjectURL(blob), extension: clipExtension(blob.type) };
+    } else {
+      clip.value = { status: 'unavailable' };
+      if (hasPhoto.value) cameraStatus.value = 'Your photo is saved. The video clip couldn’t be made this time.';
+    }
+  }
   function cancelCapture() {
     captureId++;
+    discardClip();
     clearTimeout(countdownTimer);
     finishCountdown?.();
     finishCountdown = undefined;
@@ -153,16 +181,29 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const id = ++captureId;
     const effect = cameraFilter.value;
     const mirror = facingMode.value === 'user';
+    // Shipped for single photos first; strips keep their existing flow.
+    const withClip = count === 1 && motionClip.value;
     isCapturing.value = true;
     shotsTaken.value = 0;
     try {
+      if (withClip) {
+        clip.value = { status: 'recording' };
+        try {
+          const recording = await startClip({ stream, effect, mirror });
+          if (id !== captureId) { recording.cancel(); return; }
+          activeClip = recording;
+        } catch {
+          if (id !== captureId) return;
+          clip.value = { status: 'unavailable' };
+        }
+      }
       if (border) {
         context.fillStyle = '#fffdf4';
         context.fillRect(0, 0, canvas.width, canvas.height);
       }
       for (let shot = 0; shot < count; shot++) {
-        if (count > 1) {
-          cameraStatus.value = `Get ready for photo ${shot + 1} of ${count}.`;
+        if (count > 1 || withClip) {
+          cameraStatus.value = count > 1 ? `Get ready for photo ${shot + 1} of ${count}.` : 'Recording your motion clip. Smile at zero!';
           if (!await runCountdown(id)) return;
         }
         context.save();
@@ -173,6 +214,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         context.restore();
         shotsTaken.value = shot + 1;
       }
+      // Keep rolling one more second for the reaction; the photo doesn't wait for it.
+      if (activeClip) { const recording = activeClip; clipTimer = setTimeout(() => finishClip(id, recording), 1000); }
       isCapturing.value = false;
       isSaving.value = true;
       cameraStatus.value = count > 1 ? 'Printing your strip…' : 'Printing your photo…';
@@ -193,10 +236,13 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         capturedStrip = strip;
         renderedFilter = activeFilter.value;
         stripPreviews.value = previews;
-        cameraStatus.value = count > 1 ? 'Your prints are ready. Pick a frame, then download your keepsake.' : 'Your print is ready. Download it or take another.';
+        cameraStatus.value = count > 1 ? 'Your prints are ready. Pick a frame, then download your keepsake.'
+          : clip.value?.status === 'unavailable' ? 'Your print is ready. The video clip isn’t available in this browser, but your photo is saved.'
+          : 'Your print is ready. Download it or take another.';
       }, 'image/jpeg', .94);
     } catch {
       if (id !== captureId) return;
+      discardClip();
       isCapturing.value = false;
       isSaving.value = false;
       countdown.value = 0;
@@ -285,8 +331,9 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     }
   }
   function downloadName() { return capturedShotCount.value > 1 ? `capturo-${selectedStripDesign.value}-${capturedLayout.value}.jpg` : 'capturo-moment.jpg'; }
+  function clipName() { return `capturo-moment.${clip.value?.extension || 'webm'}`; }
   function retakePhoto() { cancelCapture(); clearPhoto(); cameraStatus.value = cameraReady.value ? 'Ready for one more take.' : 'Enable your camera to take another.'; }
   window.addEventListener('pagehide', stopCamera);
   onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); stopCamera(); });
-  return { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison };
+  return { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison };
 }

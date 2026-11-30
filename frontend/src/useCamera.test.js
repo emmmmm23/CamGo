@@ -557,3 +557,175 @@ test('stamps the capture date on a strip and can remove it without retaking', as
   assert.ok(texts.includes('NOV 30 · 2026'), 'keeps the original capture date, not today');
   assert.equal(drawn.length, drawsBefore, 'no new photos were taken');
 });
+
+async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
+function fakeRecorder({ startFails = false, emptyClip = false, type = 'video/mp4' } = {}) {
+  const log = { started: 0, stopped: 0, cancelled: 0, args: null };
+  const startClip = async args => {
+    log.started++;
+    log.args = args;
+    if (startFails) throw new Error('MediaRecorder failed to start');
+    return {
+      stop: async () => { log.stopped++; return new Blob(emptyClip ? [] : ['clip'], { type }); },
+      cancel() { log.cancelled++; },
+    };
+  };
+  return { log, startClip };
+}
+function mountWithClip(startClip, { clipOn = true, shots = 1 } = {}) {
+  app.unmount();
+  const motionClip = ref(clipOn);
+  shotCount.value = shots;
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref('strip'), ref(false), motionClip, { startClip }); return () => h('div'); } });
+  app.mount({});
+  camera.video.value = video;
+  return motionClip;
+}
+
+test('motion clip records from the shutter through a 3-second countdown, takes the still at zero, and stops one second later', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip);
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  assert.equal(log.started, 1, 'recording starts on the shutter press');
+  assert.deepEqual([log.args.effect, log.args.mirror], [filterEffects.vintage, true], 'clip uses the still’s filter and mirroring');
+  assert.equal(camera.clip.value.status, 'recording');
+  assert.equal(camera.countdown.value, 3);
+  assert.equal(drawn.length, 0, 'no still before zero');
+  await advanceSeconds(t, 3);
+  await session;
+  assert.equal(drawn.length, 1, 'still captured at zero');
+  pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
+  assert.equal(camera.hasPhoto.value, true, 'the photo is ready while the clip finishes');
+  assert.equal(log.stopped, 0);
+  t.mock.timers.tick(999);
+  assert.equal(log.stopped, 0, 'keeps recording for the reaction');
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(log.stopped, 1);
+  assert.equal(camera.clip.value.status, 'ready');
+  assert.match(camera.clip.value.url, /^blob:/);
+  assert.equal(camera.clipName(), 'capturo-moment.mp4');
+});
+
+test('clip download name follows the recorded format', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { startClip } = fakeRecorder({ type: 'video/webm;codecs=vp9' });
+  mountWithClip(startClip);
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, 4);
+  await session;
+  pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
+  await flush();
+  assert.equal(camera.clipName(), 'capturo-moment.webm');
+});
+
+test('with Motion Clip off, single photos keep their instant timing and never record', async () => {
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip, { clipOn: false });
+  await camera.startCamera();
+  await camera.capturePhoto();
+  assert.equal(drawn.length, 1, 'still taken immediately');
+  assert.equal(camera.countdown.value, 0);
+  assert.equal(log.started, 0);
+  assert.equal(camera.clip.value, null);
+});
+
+test('strips ignore Motion Clip in this first version', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip, { shots: 3 });
+  await camera.startCamera();
+  camera.capturePhoto();
+  await flush();
+  assert.equal(log.started, 0);
+  camera.cancelCapture();
+});
+
+test('repeated shutter presses start only one recording', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip);
+  await camera.startCamera();
+  camera.capturePhoto();
+  camera.capturePhoto();
+  await flush();
+  camera.capturePhoto();
+  await flush();
+  assert.equal(log.started, 1);
+  camera.cancelCapture();
+});
+
+test('retaking during the reaction second discards the clip and ignores its late result', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip);
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, 3);
+  await session;
+  pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
+  camera.retakePhoto();
+  assert.equal(log.cancelled, 1, 'recorder released');
+  assert.equal(camera.clip.value, null);
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(log.stopped, 0, 'the cancelled take never finishes');
+  assert.equal(camera.clip.value, null);
+});
+
+test('leaving mid-countdown cancels the recording and takes no photo', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip);
+  await camera.startCamera();
+  camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, 1);
+  app.unmount();
+  assert.equal(log.cancelled, 1);
+  assert.equal(track.stopped, true);
+  t.mock.timers.tick(5000);
+  await flush();
+  assert.equal(drawn.length, 0);
+  app = renderer.createApp({ setup: () => () => h('div') });
+  app.mount({});
+});
+
+test('a recorder that cannot start still delivers the photo and explains the missing video', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { startClip } = fakeRecorder({ startFails: true });
+  mountWithClip(startClip);
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, 3);
+  await session;
+  pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
+  assert.equal(camera.hasPhoto.value, true);
+  assert.equal(camera.isCapturing.value, false, 'not stuck recording');
+  assert.equal(camera.clip.value.status, 'unavailable');
+  assert.match(camera.cameraStatus.value, /video/i);
+});
+
+test('an empty recording is reported as unavailable and the photo stays', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { startClip } = fakeRecorder({ emptyClip: true });
+  mountWithClip(startClip);
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, 3);
+  await session;
+  pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(camera.clip.value.status, 'unavailable');
+  assert.equal(camera.hasPhoto.value, true);
+  assert.match(camera.photoUrl.value, /^blob:/);
+});
