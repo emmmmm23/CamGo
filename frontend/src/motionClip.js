@@ -11,8 +11,8 @@ export function clipSupported() {
   return typeof window !== 'undefined' && typeof window.MediaRecorder === 'function'
     && typeof HTMLCanvasElement !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
 }
-// Timelapse speed that fits a session into about three seconds; 16× is the browser's playback ceiling.
-export function timelapseRate(seconds, target = 3) {
+// Timelapse speed that fits a session into about 5.5 seconds; 16× is the browser's playback ceiling.
+export function timelapseRate(seconds, target = 5.5) {
   if (!Number.isFinite(seconds) || seconds <= target * 1.05) return 1;
   return Math.min(16, seconds / target);
 }
@@ -98,9 +98,9 @@ export async function startClipRecording({ stream, effect = 'none', mirror = fal
   }
 }
 
-// Turns a real-time clip into a ~3-second timelapse by replaying it fast into a fresh recording.
+// Turns a real-time clip into a ~5.5-second timelapse by replaying it fast into a fresh recording.
 // Returns the original clip when it is already short or the browser can't replay it.
-export async function makeTimelapse(blob, { target = 3, fps = 30 } = {}) {
+export async function makeTimelapse(blob, { target = 5.5, fps = 30 } = {}) {
   const url = URL.createObjectURL(blob);
   const video = document.createElement('video');
   video.muted = true;

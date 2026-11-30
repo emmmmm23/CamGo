@@ -130,7 +130,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     let blob;
     try { blob = await recording.stop(); } catch { /* reported below as unavailable */ }
     if (id !== captureId || recording !== activeClip) return;
-    // Saved as a ~3-second timelapse; if that pass fails, the real-time clip is still worth keeping.
+    // Saved as a ~5.5-second timelapse; if that pass fails, the real-time clip is still worth keeping.
     if (blob?.size) blob = await timelapse(blob).catch(() => blob);
     if (id !== captureId || recording !== activeClip) return;
     activeClip = undefined;
