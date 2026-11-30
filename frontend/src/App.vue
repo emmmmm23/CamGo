@@ -6,6 +6,7 @@ import FilterFinish from './components/FilterFinish.vue';
 import { photoFilters, filterEffects } from './photoFilters.js';
 import { createStripCanvas, loadStripArtwork, stripDesigns } from './stripDesigns.js';
 import { recommendFilters } from './filterRecommendations.js';
+import { deckDragPosition, deckPose, deckSnapTarget } from './deckLayout.js';
 
 const activeFilter = ref('vintage');
 const activeLook = computed(() => photoFilters.find(filter => filter.id === activeFilter.value));
@@ -85,12 +86,79 @@ function handleMotionPreference() {
   if (!motionQuery.matches) return;
   running.forEach(animation => animation.revert());
   revealObserver?.disconnect();
+  deckObserver?.disconnect();
+  deckState.spread = 1;
+  layoutDeck();
   page.value?.querySelectorAll('[data-reveal], [data-reveal-item], .hanging-print').forEach(element => { element.style.removeProperty('opacity'); element.style.removeProperty('transform'); });
 }
 
+// Fanned frame deck: drag, flick, tap, buttons, or arrow keys bring a frame to the front.
+const deck = ref(null);
+// Start a few cards in so the fan opens to both sides.
+const deckIndex = ref(2);
+const deckState = { position: 2, spread: 1 };
+let deckMotion, deckDrag, deckObserver;
+const deckSpacing = () => (window.innerWidth < 700 ? 62 : 124);
+function layoutDeck() {
+  deck.value?.querySelectorAll('.deck-card').forEach((card, index) => {
+    const pose = deckPose(index - deckState.position, deckSpacing(), deckState.spread);
+    card.style.transform = `translate(calc(-50% + ${pose.x}px), ${pose.y}px) rotate(${pose.rotate}deg) scale(${pose.scale})`;
+    card.style.zIndex = pose.z;
+    card.style.opacity = pose.opacity;
+    card.toggleAttribute('inert', pose.opacity === 0);
+  });
+}
+function goToFrame(index) {
+  const target = Math.max(0, Math.min(frames.length - 1, index));
+  deckIndex.value = target;
+  deckMotion?.pause();
+  if (calm()) { deckState.position = target; layoutDeck(); return; }
+  deckMotion = animate(deckState, { position: target, ease: spring({ bounce: .22, duration: 700 }), onRender: layoutDeck });
+}
+function deckPointerDown(event) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  deckMotion?.pause();
+  deckDrag = { id: event.pointerId, x: event.clientX, start: deckState.position, moved: false, lastX: event.clientX, lastTime: performance.now(), velocity: 0 };
+}
+function deckPointerMove(event) {
+  if (!deckDrag || event.pointerId !== deckDrag.id) return;
+  const dx = event.clientX - deckDrag.x;
+  if (!deckDrag.moved && Math.abs(dx) < 6) return;
+  if (!deckDrag.moved) { deckDrag.moved = true; deck.value.setPointerCapture(event.pointerId); }
+  const now = performance.now();
+  deckDrag.velocity = (event.clientX - deckDrag.lastX) / Math.max(1, now - deckDrag.lastTime);
+  deckDrag.lastX = event.clientX; deckDrag.lastTime = now;
+  deckState.position = deckDragPosition(deckDrag.start, dx, deckSpacing(), frames.length);
+  layoutDeck();
+}
+function deckPointerUp(event) {
+  if (!deckDrag || event.pointerId !== deckDrag.id) return;
+  const { moved, velocity } = deckDrag;
+  deckDrag = undefined;
+  if (moved) goToFrame(deckSnapTarget(deckState.position, velocity, deckSpacing(), frames.length));
+}
+function deckKey(event) {
+  if (event.key === 'ArrowRight') { event.preventDefault(); goToFrame(deckIndex.value + 1); }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); goToFrame(deckIndex.value - 1); }
+}
+function dealDeck() {
+  if (!deck.value) return;
+  if (calm()) { layoutDeck(); return; }
+  deckState.spread = 0;
+  layoutDeck();
+  deckObserver = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    deckObserver.disconnect();
+    running.push(animate(deckState, { spread: 1, ease: spring({ bounce: .3, duration: 1100 }), delay: 150, onRender: layoutDeck }));
+  }, { threshold: .35 });
+  deckObserver.observe(deck.value);
+}
+
 onMounted(() => {
+  window.addEventListener('resize', layoutDeck);
   motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   motionQuery.addEventListener('change', handleMotionPreference);
+  dealDeck();
   window.addEventListener('keydown', handleEscape);
   if (!calm()) {
     utils.set(page.value.querySelectorAll('.hanging-print'), { opacity: 0 });
@@ -107,6 +175,9 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  deckMotion?.pause();
+  deckObserver?.disconnect();
+  window.removeEventListener('resize', layoutDeck);
   running.forEach(animation => animation.revert());
   revealObserver?.disconnect();
   motionQuery?.removeEventListener('change', handleMotionPreference);
@@ -194,18 +265,27 @@ onBeforeUnmount(() => {
       <section id="frames" class="frames" aria-labelledby="frames-title" data-reveal>
         <div class="section-head wrap">
           <h2 id="frames-title">Ten frames, printed in your browser.</h2>
-          <p>Every strip below was just made on this page by the same renderer the booth uses. Each frame comes with a suggested look.</p>
+          <p>Every strip in this deck was just made on this page by the same renderer the booth uses. Slide through and each frame shows its suggested look.</p>
         </div>
-        <ul class="frame-rail" aria-label="Strip frames">
-          <li v-for="frame in frames" :key="frame.id" class="frame-card" data-reveal-item>
-            <div class="frame-print" :style="{ '--paper': frame.paper }">
-              <img v-if="prints[frame.id]" :src="prints[frame.id]" :alt="`${frame.name} frame with the ${frame.look.name} filter`" loading="lazy">
-              <span v-else class="print-placeholder" aria-hidden="true"></span>
-            </div>
-            <strong>{{ frame.name }}</strong>
-            <span>Suggested look: {{ frame.look.name }}</span>
-          </li>
-        </ul>
+        <div class="deck-wrap" role="group" aria-roledescription="carousel" aria-label="Strip frames" @keydown="deckKey">
+          <ul ref="deck" class="deck" @pointerdown="deckPointerDown" @pointermove="deckPointerMove" @pointerup="deckPointerUp" @pointercancel="deckPointerUp">
+            <li v-for="(frame, index) in frames" :key="frame.id" class="deck-item">
+              <button type="button" class="deck-card" :class="{ 'is-front': deckIndex === index }" :aria-label="`${frame.name}, frame ${index + 1} of ${frames.length}`" :aria-current="deckIndex === index ? 'true' : undefined" @click="goToFrame(index)">
+                <span class="deck-print">
+                  <img v-if="prints[frame.id]" :src="prints[frame.id]" :alt="`${frame.name} frame with the ${frame.look.name} filter`" draggable="false">
+                  <span v-else class="print-placeholder" aria-hidden="true"></span>
+                </span>
+                <span class="deck-label"><span>{{ String(index + 1).padStart(2, '0') }} / {{ frame.name }}</span></span>
+              </button>
+            </li>
+          </ul>
+          <div class="deck-controls">
+            <button type="button" class="deck-arrow" aria-label="Previous frame" :disabled="deckIndex === 0" @click="goToFrame(deckIndex - 1)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-7-7 7 7 7"/></svg></button>
+            <div class="deck-caption" aria-live="polite"><strong>{{ frames[deckIndex].name }}</strong><span>{{ frames[deckIndex].description }} Suggested look: {{ frames[deckIndex].look.name }}.</span></div>
+            <button type="button" class="deck-arrow" aria-label="Next frame" :disabled="deckIndex === frames.length - 1" @click="goToFrame(deckIndex + 1)"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+          </div>
+          <p class="deck-hint" aria-hidden="true">Drag or swipe the deck · tap a card · ← →</p>
+        </div>
       </section>
 
       <section id="how-it-works" class="how wrap" aria-labelledby="how-title" data-reveal>
@@ -319,13 +399,28 @@ onBeforeUnmount(() => {
 
 /* Frames: a scrolling rail of real prints */
 .frames{padding-block:96px;background:#efebe0}
-.frame-rail{display:flex;gap:28px;margin:0;padding:8px max(28px,calc((100vw - 1200px) / 2)) 28px;list-style:none;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:max(28px,calc((100vw - 1200px) / 2));scrollbar-width:thin}
-.frame-card{flex:0 0 auto;width:170px;scroll-snap-align:start;display:flex;flex-direction:column;gap:4px}
-.frame-print{display:flex;align-items:flex-start;justify-content:center;height:430px;padding:14px 0;border-radius:12px;background:#e4dece;transition:transform .2s cubic-bezier(.23,1,.32,1)}
-.frame-print img{display:block;max-width:132px;max-height:100%;width:auto;height:auto;box-shadow:0 14px 24px -14px #2a241c80}
-@media (hover:hover) and (pointer:fine){.frame-card:hover .frame-print{transform:translateY(-6px)}}
-.frame-card strong{margin-top:12px;font-size:15px;font-weight:600}
-.frame-card span{color:var(--muted);font-size:13px}
+.frames{overflow:hidden}
+.deck-wrap{position:relative}
+.deck{position:relative;height:600px;margin:12px 0 0;padding:0;list-style:none;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab}
+.deck:active{cursor:grabbing}
+.deck-item{display:contents}
+.deck-card{position:absolute;left:50%;top:0;display:flex;flex-direction:column;width:236px;padding:12px 12px 14px;border:0;border-radius:14px;background:#22261f;color:#efe9dc;text-align:left;transform-origin:50% 120%;will-change:transform;box-shadow:0 26px 44px -26px #1d1a14cc,0 0 0 1px #ffffff12;cursor:inherit;transition:box-shadow .2s ease}
+.deck-card.is-front{box-shadow:0 34px 56px -26px #1d1a14ee,0 0 0 2px #d9b873}
+.deck-card:focus-visible{outline:2px solid var(--red);outline-offset:4px}
+.deck-print{display:flex;align-items:flex-start;justify-content:center;height:460px;padding:14px 0;border-radius:8px;background:#efebe0;overflow:hidden}
+.deck-print img{display:block;max-width:158px;max-height:100%;width:auto;height:auto;box-shadow:0 14px 24px -14px #2a241c80;pointer-events:none;-webkit-user-drag:none}
+.deck-print .print-placeholder{width:150px}
+.deck-label{display:flex;justify-content:space-between;gap:8px;margin-top:12px;padding-inline:2px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#cfc7b4}
+.deck-card.is-front .deck-label{color:#f3d58c}
+.deck-controls{display:flex;align-items:center;justify-content:center;gap:28px;margin-top:4px;padding-inline:20px}
+.deck-arrow{display:grid;place-items:center;flex-shrink:0;width:52px;height:52px;border:1px solid #29292933;border-radius:50%;background:transparent;color:var(--ink);transition:background-color .15s ease,border-color .15s ease,transform .16s cubic-bezier(.23,1,.32,1)}
+.deck-arrow:hover:not(:disabled){background:var(--ink);border-color:var(--ink);color:#fffaf0}
+.deck-arrow:active:not(:disabled){transform:scale(.94)}
+.deck-arrow:disabled{opacity:.3}
+.deck-caption{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:min(360px,60vw);text-align:center}
+.deck-caption strong{font-size:20px;font-weight:600}
+.deck-caption span{color:var(--muted);font-size:14px;line-height:1.5}
+.deck-hint{margin-top:14px;text-align:center;color:var(--muted);font-size:12px;letter-spacing:.04em}
 
 /* How it works */
 .how{padding-block:104px 96px}
@@ -386,8 +481,12 @@ details[open] summary::after{transform:rotate(45deg)}
   .look-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
   .looks,.how,.questions{padding-block:72px}
   .frames,.privacy{padding-block:72px}
-  .frame-rail{padding-inline:20px;scroll-padding-inline:20px;gap:18px}
-  .frame-card{width:140px}.frame-print{height:360px}.frame-print img{max-width:110px}
+  .deck{height:470px}
+  .deck-card{width:184px;padding:10px 10px 12px}
+  .deck-print{height:360px}.deck-print img{max-width:124px}.deck-print .print-placeholder{width:118px}
+  .deck-label{font-size:10px;letter-spacing:.08em}
+  .deck-controls{gap:14px}
+  .deck-caption{min-width:0}.deck-caption strong{font-size:17px}.deck-caption span{font-size:13px}
   .how-steps{grid-template-columns:1fr;gap:28px}
   .closing-inner{flex-direction:column;align-items:flex-start}
   .site-footer{flex-wrap:wrap}
