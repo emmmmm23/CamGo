@@ -1,10 +1,10 @@
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
 import { createStripCanvas, loadStripArtwork, stripDesigns, stripLayouts, supportsLayout } from './stripDesigns.js';
 import { filterEffects } from './photoFilters.js';
-import { clipExtension, startClipRecording } from './motionClip.js';
+import { clipExtension, makeTimelapse, startClipRecording } from './motionClip.js';
 export { filterEffects } from './photoFilters.js';
 
-export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording } = {}) {
+export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording, timelapse = makeTimelapse } = {}) {
   const video = ref(null);
   const cameraStatus = ref('Choose your look, then enable your camera when you’re ready.');
   const cameraReady = ref(false);
@@ -129,6 +129,9 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     clip.value = { status: 'processing' };
     let blob;
     try { blob = await recording.stop(); } catch { /* reported below as unavailable */ }
+    if (id !== captureId || recording !== activeClip) return;
+    // Saved as a ~3-second timelapse; if that pass fails, the real-time clip is still worth keeping.
+    if (blob?.size) blob = await timelapse(blob).catch(() => blob);
     if (id !== captureId || recording !== activeClip) return;
     activeClip = undefined;
     if (blob?.size) {

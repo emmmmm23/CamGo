@@ -1,5 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { createRenderer, h, ref, nextTick } from 'vue';
 import { stripDesigns } from './stripDesigns.js';
 import { useCamera, filterEffects } from './useCamera.js';
@@ -572,11 +573,11 @@ function fakeRecorder({ startFails = false, emptyClip = false, type = 'video/mp4
   };
   return { log, startClip };
 }
-function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip' } = {}) {
+function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip', timelapse = async blob => blob } = {}) {
   app.unmount();
   const motionClip = ref(clipOn);
   shotCount.value = shots;
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip }); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip, timelapse }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
   return motionClip;
@@ -779,4 +780,50 @@ test('grid and row clips are named after their layout', async t => {
     await flush();
     assert.equal(camera.clipName(), `capturo-${layout}.mp4`);
   }
+});
+
+async function shootClip(t, { shots = 1, timelapse }) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { startClip } = fakeRecorder();
+  mountWithClip(startClip, { shots, timelapse });
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, shots * 3);
+  await session;
+  await flush();
+  await new Promise(resolve => setImmediate(resolve));
+  pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
+  t.mock.timers.tick(1000);
+  await flush();
+}
+
+test('the saved clip is the sped-up timelapse of the recording', async t => {
+  const seen = [];
+  let finishSpeedUp;
+  const timelapse = blob => { seen.push(blob); return new Promise(resolve => { finishSpeedUp = () => resolve(new Blob(['fast'], { type: 'video/mp4' })); }); };
+  await shootClip(t, { shots: 4, timelapse });
+  assert.equal(seen.length, 1, 'speed-up runs once on the recorded clip');
+  assert.equal(await seen[0].text(), 'clip');
+  assert.equal(camera.clip.value.status, 'processing', 'still saving while it speeds up');
+  finishSpeedUp();
+  await flush();
+  assert.equal(camera.clip.value.status, 'ready');
+  assert.equal(await resolveObjectURL(camera.clip.value.url).text(), 'fast');
+});
+
+test('if the speed-up fails, the real-time clip is still offered', async t => {
+  await shootClip(t, { timelapse: async () => { throw new Error('decode failed'); } });
+  assert.equal(camera.clip.value.status, 'ready');
+  assert.equal(await resolveObjectURL(camera.clip.value.url).text(), 'clip');
+});
+
+test('retaking while the timelapse renders discards its late result', async t => {
+  let finishSpeedUp;
+  const timelapse = () => new Promise(resolve => { finishSpeedUp = () => resolve(new Blob(['fast'], { type: 'video/mp4' })); });
+  await shootClip(t, { timelapse });
+  camera.retakePhoto();
+  finishSpeedUp();
+  await flush();
+  assert.equal(camera.clip.value, null);
 });
