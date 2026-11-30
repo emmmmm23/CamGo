@@ -435,6 +435,53 @@ async function captureStrip(t, count) {
   pendingBlob(new Blob(['strip'], { type: 'image/jpeg' }));
 }
 
+test('keeps caption edits on the finished print and clears them for the next capture', async t => {
+  const texts = [];
+  const createCanvas = document.createElement;
+  document.createElement = (...args) => {
+    const element = createCanvas(...args);
+    element.getContext().fillText = text => texts.push(text);
+    return element;
+  };
+  await captureStrip(t, 4);
+  const finishRender = () => pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
+  const caption = 'Kasama ka ♡';
+  for (const design of ['retro-postage', 'chiikawa', 'midnight']) {
+    texts.length = 0;
+    camera.selectStripDesign(design, { caption });
+    finishRender();
+    assert.ok(texts.length > 1, 'includes thumbnails and the full-size print');
+    assert.ok(texts.every(text => text === caption));
+  }
+  activeFilter.value = 'sepia';
+  await nextTick();
+  finishRender();
+  assert.equal(texts.at(-1), caption, 'filter changes preserve the caption');
+  assert.equal(renderedEffects.at(-1), filterEffects.sepia);
+  camera.changeLayout('grid');
+  finishRender();
+  assert.equal(texts.at(-1), caption);
+  const before = camera.renderComparison();
+  finishRender();
+  assert.equal(texts.at(-1), caption);
+  camera.selectStripDesign('midnight', { caption: '' });
+  finishRender();
+  const after = camera.renderComparison();
+  finishRender();
+  assert.notEqual(await before, await after, 'editing invalidates the comparison');
+  assert.equal(texts.at(-1), '');
+  camera.selectStripDesign('midnight', { caption: 'unsaved edit' });
+  pendingBlob(null);
+  assert.equal(camera.customCaption.value, '', 'a failed edit preserves the committed caption');
+  camera.selectStripDesign('midnight', { caption: null });
+  finishRender();
+  assert.equal(texts.at(-1), stripDesigns.find(design => design.id === 'midnight').caption);
+  camera.selectStripDesign('midnight', { caption });
+  finishRender();
+  camera.retakePhoto();
+  assert.equal(camera.customCaption.value, null);
+});
+
 test('rearranges a finished strip from its originals and falls back from strip-only frames', async t => {
   await captureStrip(t, 4);
   const drawsBefore = drawn.length;
@@ -495,6 +542,8 @@ test('stamps the capture date on a strip and can remove it without retaking', as
   await session;
   pendingBlob(new Blob(['strip'], { type: 'image/jpeg' }));
   assert.ok(texts.includes('NOV 30 · 2026'));
+  camera.selectStripDesign('classic', { caption: 'Our little moment' });
+  pendingBlob(new Blob(['caption and date'], { type: 'image/jpeg' }));
   const drawsBefore = drawn.length;
   t.mock.timers.setTime(new Date(2026, 11, 25).getTime());
   texts.length = 0;
@@ -502,6 +551,7 @@ test('stamps the capture date on a strip and can remove it without retaking', as
   await nextTick();
   pendingBlob(new Blob(['no stamp'], { type: 'image/jpeg' }));
   assert.equal(texts.some(text => text.includes('2026')), false);
+  assert.ok(texts.includes('Our little moment'), 'date changes preserve the caption');
   stamp.value = true;
   await nextTick();
   assert.ok(texts.includes('NOV 30 · 2026'), 'keeps the original capture date, not today');

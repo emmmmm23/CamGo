@@ -71,7 +71,7 @@ function frameLayout(capture, design, frame, stamp = '') {
   return { source, width, height, count, border, fw, fh, left, top, innerHeight, photoWidth, photoHeight, gap, topSource, cropTop, topHeight, middleHeight, bottomSource, bottomHeight, footer, totalHeight };
 }
 
-function drawFrameStrip(context, capture, design, effect, stamp = '') {
+function drawFrameStrip(context, capture, design, effect, stamp, caption) {
   const frame = capture.artwork[design.id];
   const { source, width, height, count, border, fw, fh, left, top, innerHeight, photoWidth, photoHeight, gap, topSource, cropTop, topHeight, middleHeight, bottomSource, bottomHeight, footer, totalHeight } = frameLayout(capture, design, frame, stamp);
   context.fillStyle = design.paper; context.fillRect(0, 0, source.width, totalHeight);
@@ -90,7 +90,7 @@ function drawFrameStrip(context, capture, design, effect, stamp = '') {
   context.fillStyle = design.ink; context.font = `italic ${Math.round(source.width * .032)}px Georgia, serif`;
   context.textAlign = 'center'; context.textBaseline = 'middle';
   const captionY = stamp ? totalHeight - footer + source.width * .07 : totalHeight - footer / 2;
-  context.fillText(design.caption, source.width / 2, captionY, source.width * .85);
+  context.fillText(caption, source.width / 2, captionY, source.width * .85);
   if (stamp) drawStamp(context, design, stamp, source.width / 2, captionY + source.width * .05, source.width);
   return totalHeight;
 }
@@ -130,6 +130,7 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
   const base = plan?.base ?? source.width;
   const nativeWidth = plan && !design.frame ? plan.bodyWidth : source.width;
   const stamp = count > 1 && options.date ? formatStampDate(options.date) : '';
+  const caption = options.caption ?? design.caption;
   const captionFooter = count === 1 ? 0 : Math.round(base * (design.artwork ? .4 : .2));
   const footer = captionFooter + (stamp ? Math.round(base * .06) : 0);
   const canvas = document.createElement('canvas');
@@ -153,7 +154,7 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
     drawPhotoFinish(context, 0, 0, source.width, source.height, effect);
     return canvas;
   }
-  if (design.frame) { drawFrameStrip(context, capture, design, effect, stamp); return canvas; }
+  if (design.frame) { drawFrameStrip(context, capture, design, effect, stamp, caption); return canvas; }
   const { cols, bodyWidth: W, bodyHeight: H } = plan;
   context.fillStyle = design.paper;
   context.fillRect(0, 0, W, H + footer);
@@ -193,7 +194,7 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   const captionY = H + captionFooter * (design.artwork ? .84 : .65);
-  context.fillText(design.caption, W / 2, captionY, W * .85);
+  context.fillText(caption, W / 2, captionY, W * .85);
   if (stamp) drawStamp(context, design, stamp, W / 2, captionY + base * .05, base);
   return canvas;
 }
