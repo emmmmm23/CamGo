@@ -572,11 +572,11 @@ function fakeRecorder({ startFails = false, emptyClip = false, type = 'video/mp4
   };
   return { log, startClip };
 }
-function mountWithClip(startClip, { clipOn = true, shots = 1 } = {}) {
+function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip' } = {}) {
   app.unmount();
   const motionClip = ref(clipOn);
   shotCount.value = shots;
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref('strip'), ref(false), motionClip, { startClip }); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
   return motionClip;
@@ -635,15 +635,46 @@ test('with Motion Clip off, single photos keep their instant timing and never re
   assert.equal(camera.clip.value, null);
 });
 
-test('strips ignore Motion Clip in this first version', async t => {
+test('a 3-photo strip records one clip across every countdown and stops a second after the last photo', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { log, startClip } = fakeRecorder();
   mountWithClip(startClip, { shots: 3 });
   await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  assert.equal(log.started, 1, 'one recording for the whole session');
+  assert.equal(camera.clip.value.status, 'recording');
+  await advanceSeconds(t, 6);
+  assert.equal(drawn.length, 2, 'still recording between shots');
+  assert.equal(log.stopped, 0);
+  await advanceSeconds(t, 3);
+  await session;
+  assert.equal(drawn.length, 3);
+  pendingBlob(new Blob(['strip'], { type: 'image/jpeg' }));
+  assert.equal(camera.hasPhoto.value, true);
+  t.mock.timers.tick(999);
+  assert.equal(log.stopped, 0, 'keeps rolling after the last photo');
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(log.stopped, 1);
+  assert.equal(camera.clip.value.status, 'ready');
+  assert.equal(camera.clipName(), 'capturo-strip.mp4');
+});
+
+test('cancelling a strip session mid-way discards its clip', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { log, startClip } = fakeRecorder();
+  mountWithClip(startClip, { shots: 4 });
+  await camera.startCamera();
   camera.capturePhoto();
   await flush();
-  assert.equal(log.started, 0);
+  await advanceSeconds(t, 4);
   camera.cancelCapture();
+  assert.equal(log.cancelled, 1);
+  assert.equal(camera.clip.value, null);
+  t.mock.timers.tick(20000);
+  await flush();
+  assert.equal(log.stopped, 0);
 });
 
 test('repeated shutter presses start only one recording', async t => {
@@ -711,6 +742,7 @@ test('a recorder that cannot start still delivers the photo and explains the mis
   assert.equal(camera.isCapturing.value, false, 'not stuck recording');
   assert.equal(camera.clip.value.status, 'unavailable');
   assert.match(camera.cameraStatus.value, /video/i);
+  assert.match(camera.cameraStatus.value, /your photo is saved/, 'singular for a single photo');
 });
 
 test('an empty recording is reported as unavailable and the photo stays', async t => {
@@ -728,4 +760,23 @@ test('an empty recording is reported as unavailable and the photo stays', async 
   assert.equal(camera.clip.value.status, 'unavailable');
   assert.equal(camera.hasPhoto.value, true);
   assert.match(camera.photoUrl.value, /^blob:/);
+});
+
+test('grid and row clips are named after their layout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const layout of ['grid', 'row']) {
+    const { startClip } = fakeRecorder();
+    mountWithClip(startClip, { shots: 4, layout });
+    await camera.startCamera();
+    const session = camera.capturePhoto();
+    await flush();
+    await advanceSeconds(t, 12);
+    await session;
+    await flush();
+    await new Promise(resolve => setImmediate(resolve));
+    pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
+    t.mock.timers.tick(1000);
+    await flush();
+    assert.equal(camera.clipName(), `capturo-${layout}.mp4`);
+  }
 });

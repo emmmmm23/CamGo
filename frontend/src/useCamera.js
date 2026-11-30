@@ -181,8 +181,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const id = ++captureId;
     const effect = cameraFilter.value;
     const mirror = facingMode.value === 'user';
-    // Shipped for single photos first; strips keep their existing flow.
-    const withClip = count === 1 && motionClip.value;
+    // One clip covers the whole session: every countdown, every still, and a second after the last one.
+    const withClip = motionClip.value;
     isCapturing.value = true;
     shotsTaken.value = 0;
     try {
@@ -236,8 +236,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         capturedStrip = strip;
         renderedFilter = activeFilter.value;
         stripPreviews.value = previews;
-        cameraStatus.value = count > 1 ? 'Your prints are ready. Pick a frame, then download your keepsake.'
-          : clip.value?.status === 'unavailable' ? 'Your print is ready. The video clip isn’t available in this browser, but your photo is saved.'
+        cameraStatus.value = clip.value?.status === 'unavailable' ? `Your ${count > 1 ? 'prints are' : 'print is'} ready. The video clip isn’t available in this browser, but your ${count > 1 ? 'photos are' : 'photo is'} saved.`
+          : count > 1 ? 'Your prints are ready. Pick a frame, then download your keepsake.'
           : 'Your print is ready. Download it or take another.';
       }, 'image/jpeg', .94);
     } catch {
@@ -331,7 +331,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     }
   }
   function downloadName() { return capturedShotCount.value > 1 ? `capturo-${selectedStripDesign.value}-${capturedLayout.value}.jpg` : 'capturo-moment.jpg'; }
-  function clipName() { return `capturo-moment.${clip.value?.extension || 'webm'}`; }
+  function clipName() { return `capturo-${capturedShotCount.value > 1 ? capturedLayout.value : 'moment'}.${clip.value?.extension || 'webm'}`; }
   function retakePhoto() { cancelCapture(); clearPhoto(); cameraStatus.value = cameraReady.value ? 'Ready for one more take.' : 'Enable your camera to take another.'; }
   window.addEventListener('pagehide', stopCamera);
   onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); stopCamera(); });

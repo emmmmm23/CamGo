@@ -289,6 +289,9 @@ function onRetake() {
   retakePhoto();
 }
 function onDownload() { kept.value = true; justSaved.value = true; clearTimeout(savedTimer); savedTimer = setTimeout(() => { justSaved.value = false; }, 2000); }
+const justSavedVideo = ref(false);
+let videoSavedTimer;
+function onSaveVideo() { kept.value = true; justSavedVideo.value = true; clearTimeout(videoSavedTimer); videoSavedTimer = setTimeout(() => { justSavedVideo.value = false; }, 2000); }
 function onShare() { kept.value = true; sharePhoto(); }
 function onLayout(id) { stripLayout.value = id; changeLayout(id); }
 
@@ -337,7 +340,7 @@ const playingClip = ref(false);
 watch(() => clip.value?.url, () => { playingClip.value = false; });
 watch(() => clip.value?.status, status => {
   if (status !== 'ready' || calm()) return;
-  const actions = stageFrame.value?.querySelectorAll('.clip-action');
+  const actions = page.value?.querySelectorAll('.clip-action, .video-pill');
   if (actions?.length) animate(actions, { scale: [.85, 1], opacity: [0, 1], ease: bouncy, delay: stagger(60), onComplete: () => actions.forEach(action => action.style.removeProperty('transform')) });
 }, { flush: 'post' });
 // The finished print swings like fresh paper, and the booth throws confetti.
@@ -353,7 +356,7 @@ onBeforeUnmount(() => {
   stageResize?.disconnect();
   window.removeEventListener('keydown', onKey);
   [snapshotTimer].forEach(clearInterval);
-  [firstSnapshot, toastTimer, hintTimer, confirmTimer, savedTimer, gesture?.hold].forEach(clearTimeout);
+  [firstSnapshot, toastTimer, hintTimer, confirmTimer, savedTimer, videoSavedTimer, gesture?.hold].forEach(clearTimeout);
 });
 </script>
 
@@ -409,10 +412,8 @@ onBeforeUnmount(() => {
           <div v-if="hasPhoto && clip" class="clip-actions" aria-live="polite">
             <template v-if="clip.status === 'ready'">
               <button type="button" class="clip-action" :aria-pressed="playingClip" @click="playingClip = !playingClip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path v-if="!playingClip" d="M8 5v14l11-7z"/><path v-else d="M4 5h16v14H4zM8 15l3-3 2 2 3-4 2 5"/></svg>{{ playingClip ? 'Show photo' : 'Play clip' }}</button>
-              <a class="clip-action" :href="clip.url" :download="clipName()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download video</a>
             </template>
             <span v-else-if="clip.status === 'unavailable'" class="clip-note">Video unavailable · photo saved</span>
-            <span v-else class="clip-note">Finishing clip…</span>
           </div>
           <p v-if="hasPhoto && hintVisible && !clip" class="finish-hint" aria-hidden="true">{{ isCoarse ? 'Swipe for filters · hold to compare' : '← → for filters · hold to compare' }}</p>
           <div ref="confettiLayer" class="confetti-layer" aria-hidden="true"></div>
@@ -506,7 +507,7 @@ onBeforeUnmount(() => {
         </aside>
       </div>
 
-      <label v-if="!hasPhoto && shotCount === 1" class="clip-toggle">
+      <label v-if="!hasPhoto" class="clip-toggle">
         <input v-model="motionClip" type="checkbox" role="switch" :disabled="!canRecordClip || isCapturing || isSaving">
         <span class="switch" aria-hidden="true"></span>
         <span class="clip-text"><strong>Motion clip</strong><small>{{ canRecordClip ? 'Save a short video with your photo.' : 'Video clips aren’t supported in this browser.' }}</small></span>
@@ -529,9 +530,11 @@ onBeforeUnmount(() => {
         <div class="console-center">
           <template v-if="hasPhoto">
             <button v-if="isSaving" class="download-pill" disabled>Printing…</button>
-            <a v-else class="download-pill" :download="downloadName()" :href="photoUrl" @click="onDownload">{{ justSaved ? 'Saved ✓' : 'Download' }}<svg v-if="!justSaved" class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
+            <a v-else class="download-pill" :download="downloadName()" :href="photoUrl" @click="onDownload">{{ justSaved ? 'Saved ✓' : clip ? 'Save image' : 'Download' }}<svg v-if="!justSaved" class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
+            <a v-if="clip?.status === 'ready'" class="download-pill video-pill" :download="clipName()" :href="clip.url" @click="onSaveVideo">{{ justSavedVideo ? 'Saved ✓' : 'Save video' }}<svg v-if="!justSavedVideo" class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></a>
+            <button v-else-if="clip && clip.status !== 'unavailable'" class="download-pill video-pill" type="button" disabled>Saving video…</button>
           </template>
-          <button v-else class="shutter" :aria-label="shotCount === 1 ? (motionClip && canRecordClip ? 'Take photo with motion clip' : 'Take photo') : `Start ${summary}`" :disabled="!cameraReady || isSaving || isCapturing" @click="shoot"><span aria-hidden="true">Snap</span></button>
+          <button v-else class="shutter" :aria-label="`${shotCount === 1 ? 'Take photo' : `Start ${summary}`}${motionClip && canRecordClip ? ' with motion clip' : ''}`" :disabled="!cameraReady || isSaving || isCapturing" @click="shoot"><span aria-hidden="true">Snap</span></button>
         </div>
 
         <div class="console-right">
@@ -725,6 +728,9 @@ onBeforeUnmount(() => {
 .download-pill:active{transform:translateY(4px);box-shadow:inset 0 -4px 0 #7e2f21,0 2px 0 #5c2016}
 .download-pill:disabled{opacity:.6}
 .download-pill .icon{width:20px;height:20px}
+.console-center{display:flex;align-items:center;gap:12px}
+.video-pill{background:var(--green);box-shadow:inset 0 -4px 0 #1f3128,0 6px 0 #16241d,0 12px 18px -8px #000a}
+.video-pill:active{box-shadow:inset 0 -4px 0 #1f3128,0 2px 0 #16241d}
 
 /* Finish panel: a cream menu card inside the booth */
 .booth-looks{flex:0 0 clamp(320px,32vw,440px);min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:22px 22px 18px;border-radius:14px;color:var(--ink);background:#f6efdf;box-shadow:0 0 0 2px var(--brass),0 16px 34px -14px #000c}
@@ -840,6 +846,11 @@ onBeforeUnmount(() => {
   .is-finishing .booth-status.urgent{position:static;width:auto;height:auto;clip-path:none;white-space:normal;margin-top:6px;color:#f3b3a5}
   .is-finishing .booth-console{display:flex;align-items:center;gap:8px;margin-top:8px}
   .is-finishing .console-center{flex:1;min-width:0}
+  /* With a clip, both saves take their own full-width row above the icon controls. */
+  .is-finishing:has(.video-pill) .booth-console{flex-wrap:wrap}
+  .is-finishing:has(.video-pill) .console-center{order:-1;flex:1 1 100%;gap:8px}
+  .is-finishing:has(.video-pill) .console-center>*{flex:1;min-width:0;min-height:50px}
+  .is-finishing:has(.video-pill) .console-right{margin-left:auto}
   .is-finishing .download-pill{width:100%;justify-content:center;padding:0 14px}
   .is-finishing .console-left .pill-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .is-finishing .console-left .console-pill,.is-finishing .console-right .console-pill{width:48px;min-height:48px;padding:0;justify-content:center}

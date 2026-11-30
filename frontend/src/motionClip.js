@@ -22,7 +22,7 @@ export async function startClipRecording({ stream, effect = 'none', mirror = fal
   source.srcObject = stream;
   let frame, output;
   const release = () => {
-    cancelAnimationFrame(frame);
+    clearInterval(frame);
     output?.getTracks().forEach(track => track.stop());
     source.pause();
     source.srcObject = null;
@@ -43,9 +43,10 @@ export async function startClipRecording({ stream, effect = 'none', mirror = fal
       context.drawImage(source, 0, 0, width, height);
       context.restore();
       drawPhotoFinish(context, 0, 0, width, height, effect);
-      frame = requestAnimationFrame(draw);
     };
     draw();
+    // A timer, not requestAnimationFrame: rAF stops in hidden or backgrounded views and would leave a one-frame clip.
+    frame = setInterval(draw, 1000 / fps);
     output = canvas.captureStream(fps);
     const mimeType = pickClipFormat(type => MediaRecorder.isTypeSupported(type));
     const recorder = new MediaRecorder(output, { ...(mimeType && { mimeType }), videoBitsPerSecond: 2_500_000 });
