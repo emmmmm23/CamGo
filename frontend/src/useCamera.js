@@ -217,8 +217,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         context.restore();
         shotsTaken.value = shot + 1;
       }
-      // Keep rolling one more second for the reaction; the photo doesn't wait for it.
-      if (activeClip) { const recording = activeClip; clipTimer = setTimeout(() => finishClip(id, recording), 1000); }
+      // Keep rolling for the reaction (2 s brings a single photo's clip to ~5 s); the photo doesn't wait for it.
+      if (activeClip) { const recording = activeClip; clipTimer = setTimeout(() => finishClip(id, recording), count === 1 ? 2000 : 1000); }
       isCapturing.value = false;
       isSaving.value = true;
       cameraStatus.value = count > 1 ? 'Printing your strip…' : 'Printing your photo…';
