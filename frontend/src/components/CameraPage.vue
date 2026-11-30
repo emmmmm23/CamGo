@@ -59,7 +59,7 @@ const dateStamp = ref(true);
 const format = computed(() => formats.find(item => item.count === shotCount.value && (item.count === 1 || item.layout === stripLayout.value)));
 function chooseFormat(item) { shotCount.value = item.count; stripLayout.value = item.layout; }
 
-const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, selectedStripDesign, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison } = useCamera(activeFilter, shotCount, stripLayout, dateStamp);
+const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison } = useCamera(activeFilter, shotCount, stripLayout, dateStamp);
 
 const step = computed(() => hasPhoto.value ? 3 : isCapturing.value || isSaving.value ? 2 : 1);
 const layoutWords = { strip: 'strip', grid: 'grid', row: 'row' };
@@ -74,7 +74,49 @@ const editorTabs = [{ id: 'frames', name: 'Frames' }, { id: 'filters', name: 'Fi
 const recommendations = computed(() => editingStrip.value ? recommendFilters(selectedStripDesign.value) : []);
 const recommendedIds = computed(() => recommendations.value.map(pick => pick.id));
 const orderedFilters = computed(() => [...filters].sort((a, b) => (recommendedIds.value.indexOf(a.id) + 1 || 99) - (recommendedIds.value.indexOf(b.id) + 1 || 99)));
-const selectedDesignName = computed(() => stripPreviews.value.find(design => design.id === selectedStripDesign.value)?.name || 'this frame');
+const selectedDesign = computed(() => stripPreviews.value.find(design => design.id === selectedStripDesign.value));
+const selectedDesignName = computed(() => selectedDesign.value?.name || 'this frame');
+const captionOpen = ref(false);
+const captionDraft = ref('');
+const captionError = ref('');
+const captionButton = ref(null);
+const captionField = ref(null);
+const captionForm = ref(null);
+const captionLimit = 60;
+
+function closeCaption() {
+  captionOpen.value = false;
+  nextTick(() => captionButton.value?.focus());
+}
+function toggleCaption() {
+  if (captionOpen.value) { closeCaption(); return; }
+  captionDraft.value = customCaption.value ?? selectedDesign.value.caption;
+  captionError.value = '';
+  captionOpen.value = true;
+}
+watch(captionOpen, async (open, previous, onCleanup) => {
+  if (!open) return;
+  await nextTick();
+  if (!captionOpen.value || !captionField.value) return;
+  captionField.value.focus();
+  captionField.value.select();
+  if (calm()) return;
+  const entrance = animate(captionForm.value, { opacity: [0, 1], y: [-4, 0], duration: 160, ease: 'outQuad' });
+  onCleanup(() => entrance.revert());
+}, { flush: 'post' });
+watch([hasPhoto, selectedStripDesign], () => { captionOpen.value = false; });
+
+function applyCaption(value) {
+  if (isSaving.value) return;
+  if (value === selectedDesign.value.caption) value = null;
+  if (value === customCaption.value) { closeCaption(); return; }
+  captionError.value = '';
+  selectStripDesign(selectedStripDesign.value, {
+    caption: value,
+    onSaved() { kept.value = false; justSaved.value = false; closeCaption(); },
+    onFail() { captionError.value = 'Couldn’t save the caption. Try again.'; },
+  });
+}
 const layoutChoices = computed(() => stripLayouts.filter(item => item.counts.includes(capturedShotCount.value)));
 const isCoarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 
@@ -381,11 +423,27 @@ onBeforeUnmount(() => {
           <h2 id="looks-title" class="squiggle">Make it yours.</h2>
           <p class="looks-intro">Try frames, filters, and layouts. Your photos stay the same.</p>
 
-          <label v-if="editingStrip" class="stamp-toggle">
-            <input v-model="dateStamp" type="checkbox" role="switch" :disabled="isSaving">
-            <span class="switch" aria-hidden="true"></span>
-            <span class="stamp-text"><strong>Date stamp</strong><small>{{ capturedAt ? formatStampDate(capturedAt) : '' }} · printed under the caption</small></span>
-          </label>
+          <div v-if="editingStrip" class="print-tools">
+            <label class="stamp-toggle">
+              <input v-model="dateStamp" type="checkbox" role="switch" :disabled="isSaving">
+              <span class="switch" aria-hidden="true"></span>
+              <span class="stamp-text"><strong>Date stamp</strong><small>{{ capturedAt ? formatStampDate(capturedAt) : '' }} · printed under the caption</small></span>
+            </label>
+            <button ref="captionButton" type="button" class="caption-trigger" aria-controls="caption-editor" :aria-expanded="captionOpen" :disabled="isSaving" @click="toggleCaption">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4.8 15.2 4 20Z"/></svg>
+              Edit caption
+            </button>
+          </div>
+          <form v-if="editingStrip" v-show="captionOpen" id="caption-editor" ref="captionForm" class="caption-form" @submit.prevent="applyCaption(captionDraft.trim())" @keydown.esc.stop.prevent="closeCaption">
+            <div class="caption-label"><label for="print-caption">Frame caption</label><small aria-hidden="true">{{ captionDraft.length }}/{{ captionLimit }}</small></div>
+            <input id="print-caption" ref="captionField" v-model="captionDraft" type="text" :maxlength="captionLimit" :disabled="isSaving" placeholder="Leave blank for no caption">
+            <p v-if="captionError" role="alert" class="caption-error">{{ captionError }}</p>
+            <div class="caption-actions">
+              <button v-if="customCaption !== null" class="frame-default" type="button" :disabled="isSaving" @click="applyCaption(null)">Use frame text</button>
+              <button type="button" :disabled="isSaving" @click="closeCaption">Cancel</button>
+              <button class="apply-caption" type="submit" :disabled="isSaving">Apply</button>
+            </div>
+          </form>
           <div v-if="editingStrip" class="editor-options" role="tablist" aria-label="Edit your photos">
             <button v-for="tab in editorTabs" :id="`tab-${tab.id}`" :key="tab.id" role="tab" :aria-selected="editorTab === tab.id" :aria-controls="`panel-${tab.id}`" @click="editorTab = tab.id">{{ tab.name }}</button>
           </div>
@@ -626,7 +684,22 @@ onBeforeUnmount(() => {
 .squiggle{position:relative;padding-bottom:10px}
 .squiggle::after{content:'';position:absolute;left:0;bottom:0;width:120px;height:8px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='8'%3E%3Cpath d='M0 4 Q6 0 12 4 T24 4' fill='none' stroke='%23a23f2e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") 0 0/24px 8px repeat-x}
 .looks-intro{color:var(--muted);font-size:13px;line-height:1.6;margin-top:10px}
-.stamp-toggle{display:flex;align-items:center;gap:12px;margin-top:16px;min-height:44px;cursor:pointer}
+.print-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px;flex-wrap:wrap}
+.stamp-toggle{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer;flex:1 1 145px}
+.caption-trigger,.caption-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--green);font-size:13px;font-weight:550}
+.caption-trigger{box-shadow:inset 0 0 0 1px #334d4040}
+.caption-trigger .icon{width:15px;height:15px}
+.caption-trigger[aria-expanded=true],.caption-trigger:hover,.caption-actions button:hover{background:#334d4010}
+.caption-form{margin-top:8px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.caption-label,.caption-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.caption-label label{font-size:13px;font-weight:550}
+.caption-label small{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.caption-form input{width:100%;min-height:44px;margin:5px 0;padding:8px 10px;border:1px solid #83877d;border-radius:4px;background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
+.caption-actions{justify-content:flex-end;flex-wrap:wrap}
+.caption-actions .frame-default{margin-right:auto;padding-inline:4px;text-decoration:underline;text-underline-offset:3px}
+.caption-actions .apply-caption{padding-inline:16px;background:var(--green);color:var(--surface)}
+.caption-actions .apply-caption:hover{background:var(--ink)}
+.caption-error{color:var(--red);font-size:13px}
 .stamp-toggle input{position:absolute;opacity:0;width:1px;height:1px}
 .stamp-toggle .switch{position:relative;width:40px;height:24px;flex-shrink:0;border-radius:12px;background:#cfcabb;transition:background-color .2s ease}
 .stamp-toggle .switch::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fffdf4;box-shadow:0 1px 2px #0003;transition:transform .2s var(--ease-out)}
@@ -709,7 +782,7 @@ onBeforeUnmount(() => {
   .is-finishing .booth-looks{overflow-x:hidden}
   .is-finishing .booth-looks>h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .is-finishing .looks-intro{display:none}
-  .is-finishing .stamp-toggle{margin-top:0;min-height:44px}
+  .is-finishing .print-tools{margin-top:0}
   .is-finishing .stamp-text small{font-size:11px}
   .is-finishing .editor-options{margin-top:8px}
   .is-finishing .editor-options button{min-height:42px}

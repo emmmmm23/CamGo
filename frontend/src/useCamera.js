@@ -18,6 +18,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   const capturedLayout = ref('strip');
   const capturedAt = ref(null);
   const selectedStripDesign = ref('classic');
+  const customCaption = ref(null);
   const stripPreviews = ref([]);
   const facingMode = ref('user');
   const canSwitchCamera = ref(false);
@@ -32,15 +33,18 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   let renderedFilter;
   let comparison;
 
-  const stampOptions = capture => ({ date: dateStamp.value ? capture.takenAt : null });
+  const printOptions = (capture, caption = customCaption.value) => ({
+    date: dateStamp.value ? capture.takenAt : null,
+    caption,
+  });
   watch(dateStamp, () => { if (hasPhoto.value && capturedStrip?.count > 1) selectStripDesign(selectedStripDesign.value); });
   watch(activeFilter, () => {
     if (hasPhoto.value && activeFilter.value !== renderedFilter) selectStripDesign(selectedStripDesign.value);
   });
 
-  function makePreviews(capture, effect) {
+  function makePreviews(capture, effect, options) {
     return stripDesigns.filter(design => !(design.artwork || design.frame) || capture.artwork?.[design.id]).map(design => supportsLayout(design, capture.layout)
-      ? { ...design, url: createStripCanvas(capture, design.id, 160, effect, stampOptions(capture)).toDataURL('image/jpeg', .8) }
+      ? { ...design, url: createStripCanvas(capture, design.id, 160, effect, options).toDataURL('image/jpeg', .8) }
       : { ...design, url: '', unavailable: true }).sort((a, b) => !!a.unavailable - !!b.unavailable);
   }
 
@@ -52,6 +56,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     comparison?.url.then(url => url && URL.revokeObjectURL(url));
     comparison = undefined;
     stripPreviews.value = [];
+    customCaption.value = null;
     selectedStripDesign.value = 'classic';
   }
   function stopCamera() {
@@ -174,8 +179,9 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
       const layout = count > 1 && stripLayouts.some(item => item.id === stripLayout.value && item.counts.includes(count)) ? stripLayout.value : 'strip';
       const strip = { canvas, width, height, count, border, layout, takenAt: new Date(), artwork: count > 1 ? await loadStripArtwork() : {} };
       if (id !== captureId) return;
-      const previews = count > 1 ? makePreviews(strip, effect) : [];
-      const output = createStripCanvas(strip, 'classic', undefined, effect, stampOptions(strip));
+      const options = printOptions(strip);
+      const previews = count > 1 ? makePreviews(strip, effect, options) : [];
+      const output = createStripCanvas(strip, 'classic', undefined, effect, options);
       output.toBlob(blob => {
         if (id !== captureId) return;
         isSaving.value = false;
@@ -197,7 +203,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
       cameraStatus.value = 'We couldn’t capture that moment. Check your camera and try again.';
     }
   }
-  function selectStripDesign(designId, onFail) {
+  function selectStripDesign(designId, { caption = customCaption.value, onSaved, onFail } = {}) {
     const design = stripDesigns.find(item => item.id === designId);
     if (!capturedStrip || !hasPhoto.value || !design || !supportsLayout(design, capturedStrip.layout)) return;
     const revision = ++designRevision;
@@ -207,18 +213,21 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const filter = activeFilter.value;
     const failed = () => { onFail?.(); isSaving.value = false; activeFilter.value = renderedFilter; cameraStatus.value = 'That edit could not be saved. Your previous photo is still available. Try again.'; };
     try {
-      const previews = capturedStrip.count > 1 ? makePreviews(capturedStrip, effect) : [];
-      createStripCanvas(capturedStrip, designId, undefined, effect, stampOptions(capturedStrip)).toBlob(blob => {
+      const options = printOptions(capturedStrip, caption);
+      const previews = capturedStrip.count > 1 ? makePreviews(capturedStrip, effect, options) : [];
+      createStripCanvas(capturedStrip, designId, undefined, effect, options).toBlob(blob => {
         if (revision !== designRevision) return;
         if (!blob) { failed(); return; }
         const nextUrl = URL.createObjectURL(blob);
         URL.revokeObjectURL(photoUrl.value);
         photoUrl.value = nextUrl;
         selectedStripDesign.value = designId;
+        customCaption.value = caption;
         renderedFilter = filter;
         stripPreviews.value = previews;
         isSaving.value = false;
         cameraStatus.value = capturedStrip.count > 1 ? 'Your strip is ready. Download it or try another design or filter.' : 'Your photo is ready. Download it or try another filter.';
+        onSaved?.();
       }, 'image/jpeg', .94);
     } catch { if (revision === designRevision) failed(); }
   }
@@ -229,17 +238,18 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const restore = () => { capturedStrip.layout = previous; capturedLayout.value = previous; };
     capturedStrip.layout = capturedLayout.value = layout;
     const current = stripDesigns.find(design => design.id === selectedStripDesign.value);
-    selectStripDesign(supportsLayout(current, layout) ? current.id : 'classic', restore);
+    selectStripDesign(supportsLayout(current, layout) ? current.id : 'classic', { onFail: restore });
   }
   // Unfiltered render of the current frame and layout, for hold-to-compare. Never replaces the finished photo.
   function renderComparison() {
     if (!capturedStrip || !hasPhoto.value) return Promise.resolve('');
-    const key = `${selectedStripDesign.value}|${capturedStrip.layout}|${dateStamp.value}`;
+    const key = JSON.stringify([selectedStripDesign.value, capturedStrip.layout, dateStamp.value, customCaption.value]);
     if (comparison?.key === key) return comparison.url;
+    comparison?.url.then(url => url && URL.revokeObjectURL(url));
     const revision = designRevision;
     const url = new Promise(resolve => {
       try {
-        createStripCanvas(capturedStrip, selectedStripDesign.value, undefined, 'none', stampOptions(capturedStrip)).toBlob(blob => resolve(blob && revision === designRevision ? URL.createObjectURL(blob) : ''), 'image/jpeg', .9);
+        createStripCanvas(capturedStrip, selectedStripDesign.value, undefined, 'none', printOptions(capturedStrip)).toBlob(blob => resolve(blob && revision === designRevision ? URL.createObjectURL(blob) : ''), 'image/jpeg', .9);
       } catch { resolve(''); }
     });
     comparison = { key, url };
@@ -278,5 +288,5 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   function retakePhoto() { cancelCapture(); clearPhoto(); cameraStatus.value = cameraReady.value ? 'Ready for one more take.' : 'Enable your camera to take another.'; }
   window.addEventListener('pagehide', stopCamera);
   onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); stopCamera(); });
-  return { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, selectedStripDesign, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison };
+  return { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison };
 }
