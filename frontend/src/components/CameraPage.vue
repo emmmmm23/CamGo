@@ -290,6 +290,8 @@ watch(shotsTaken, (taken, previous) => {
 // The finished print swings like fresh paper, and the booth throws confetti.
 watch(hasPhoto, value => {
   if (!value || calm()) return;
+  const sheet = page.value?.querySelector('.booth-looks');
+  if (sheet) animate(sheet, { y: [80, 0], opacity: [0, 1], ease: spring({ bounce: .2, duration: 700 }), delay: 250, onComplete: () => sheet.style.removeProperty('transform') });
   const print = stageFrame.value?.querySelector('.booth-captured');
   if (print) animate(print, { rotate: [0, -2.5, 1.5, -.6, 0], duration: 900, delay: 950, ease: 'outQuad' });
   setTimeout(confettiBurst, 900);
@@ -348,7 +350,7 @@ onBeforeUnmount(() => {
           <span v-if="comparing && compareUrl" class="stage-pill">Original</span>
           <span v-else-if="hasPhoto && isSaving" class="stage-pill" aria-hidden="true">Printing…</span>
           <p class="filter-toast" :class="{ visible: filterToast }" aria-live="polite">{{ filterToast }}</p>
-          <button v-if="hasPhoto && activeFilter !== 'original'" class="compare-button" :class="{ pulse: hintVisible }" type="button" @pointerdown.prevent="startCompare" @pointerup="endCompare" @pointerleave="endCompare" @keydown.space.prevent="startCompare" @keyup.space="endCompare" @keydown.enter.prevent="startCompare" @keyup.enter="endCompare">Hold to compare</button>
+          <button v-if="hasPhoto && activeFilter !== 'original'" class="compare-button" :class="{ pulse: hintVisible }" type="button" @pointerdown.prevent="startCompare" @pointerup="endCompare" @pointerleave="endCompare" @keydown.space.prevent="startCompare" @keyup.space="endCompare" @keydown.enter.prevent="startCompare" @keyup.enter="endCompare"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7h4v10H5zM15 7h4v10h-4z"/></svg><span>Hold to compare</span></button>
           <p v-if="hasPhoto && hintVisible" class="finish-hint" aria-hidden="true">{{ isCoarse ? 'Swipe for filters · hold to compare' : '← → for filters · hold to compare' }}</p>
           <div ref="confettiLayer" class="confetti-layer" aria-hidden="true"></div>
 
@@ -425,11 +427,11 @@ onBeforeUnmount(() => {
         </aside>
       </div>
 
-      <p class="booth-status" role="status">{{ confirmRetake ? 'Your edit isn’t downloaded yet. Tap again to discard it.' : cameraStatus }}</p>
+      <p class="booth-status" :class="{ urgent: confirmRetake }" role="status">{{ confirmRetake ? 'Your edit isn’t downloaded yet. Tap again to discard it.' : cameraStatus }}</p>
 
       <div class="booth-console">
         <div class="console-left">
-          <button v-if="hasPhoto" type="button" class="console-pill retake-button" :class="{ confirming: confirmRetake }" @click="onRetake"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span class="pill-text">{{ confirmRetake ? 'Tap again' : 'Retake' }}</span></button>
+          <button v-if="hasPhoto" type="button" class="console-pill retake-button" :class="{ confirming: confirmRetake }" :aria-label="confirmRetake ? 'Tap again to discard' : 'Retake'" @click="onRetake"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span class="pill-text">{{ confirmRetake ? 'Tap again' : 'Retake' }}</span></button>
           <div v-else-if="isCapturing || isSaving" class="shot-tray" role="img" :aria-label="`${shotsTaken} of ${shotCount} photos taken`">
             <span v-for="slot in shotCount" :key="slot" class="tray-slot" :class="{ filled: shotThumbs[slot - 1], next: isCapturing && slot === shotsTaken + 1 }"><img v-if="shotThumbs[slot - 1]" :src="shotThumbs[slot - 1]" alt=""><template v-else>{{ slot }}</template></span>
           </div>
@@ -534,7 +536,7 @@ onBeforeUnmount(() => {
 .stage-pill,.filter-toast{position:absolute;top:28px;left:50%;z-index:3;transform:translateX(-50%);margin:0;padding:7px 14px;border-radius:20px;background:#1c2a22e0;color:#fffdf4;font-size:12px;pointer-events:none}
 .filter-toast{transform:translate(-50%,-6px);opacity:0;transition:opacity .18s ease,transform .18s var(--ease-out)}
 .filter-toast.visible{opacity:1;transform:translate(-50%,0)}
-.compare-button{position:absolute;left:26px;bottom:26px;z-index:3;min-height:44px;padding:0 16px;border:1px solid #ffffff55;border-radius:22px;background:#1c2a22d0;color:#fffdf4;font-size:13px;backdrop-filter:blur(6px);touch-action:none;transition:transform .16s var(--ease-out)}
+.compare-button{position:absolute;left:26px;bottom:26px;z-index:3;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:1px solid #ffffff55;border-radius:22px;background:#1c2a22d0;color:#fffdf4;font-size:13px;backdrop-filter:blur(6px);touch-action:none;transition:transform .16s var(--ease-out)}
 .compare-button:active{transform:scale(.96)}.compare-button.pulse{box-shadow:0 0 0 3px #fffdf455}
 .finish-hint{position:absolute;right:26px;bottom:30px;z-index:3;margin:0;padding:6px 12px;border-radius:20px;background:#fffdf4e6;color:var(--ink);font-size:12px;pointer-events:none}
 .confetti-layer{position:absolute;left:50%;top:40%;width:0;height:0;pointer-events:none;z-index:7}
@@ -698,12 +700,32 @@ onBeforeUnmount(() => {
   .shutter{width:72px;height:72px;padding:5px}
   .tray-slot{width:26px;height:26px}.shot-tray{gap:4px}
   .download-pill{min-height:50px;padding:0 16px;gap:8px;font-size:14px}
-  .is-finishing .console-left .console-pill{padding:0 12px}
+  .is-finishing .booth-awning,.is-finishing .booth-top,.is-finishing .booth-steps{display:none}
+  .is-finishing .booth-main{padding-top:calc(10px + env(safe-area-inset-top))}
   .is-finishing .booth-stage{flex-direction:column;gap:10px}
-  .is-finishing .stage-frame{flex:0 0 40%}
-  .is-finishing .booth-looks{flex:1 1 auto;padding:16px}
+  .is-finishing .stage-frame{flex:1 1 52%;min-height:220px;padding:10px;overflow:hidden}
+  .is-finishing .booth-looks{flex:1 1 48%;min-height:230px;padding:12px 14px 14px;border-radius:18px}
+  .is-finishing .booth-filter-grid,.is-finishing .strip-design-grid{margin-inline:-14px;padding-inline:14px}
+  .is-finishing .booth-looks{overflow-x:hidden}
+  .is-finishing .booth-looks>h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .is-finishing .looks-intro{display:none}
+  .is-finishing .stamp-toggle{margin-top:0;min-height:44px}
+  .is-finishing .stamp-text small{font-size:11px}
+  .is-finishing .editor-options{margin-top:8px}
+  .is-finishing .editor-options button{min-height:42px}
+  .is-finishing .panel-fieldset{margin-top:12px}
+  .is-finishing .booth-privacy{display:none}
+  .is-finishing .booth-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
+  .is-finishing .booth-status.urgent{position:static;width:auto;height:auto;clip-path:none;white-space:normal;margin-top:6px;color:#f3b3a5}
+  .is-finishing .booth-console{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .is-finishing .console-center{flex:1;min-width:0}
+  .is-finishing .download-pill{width:100%;justify-content:center;padding:0 14px}
+  .is-finishing .console-left .pill-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .is-finishing .console-left .console-pill,.is-finishing .console-right .console-pill{width:48px;min-height:48px;padding:0;justify-content:center}
+  .is-finishing .console-right{gap:8px}
+  .compare-button{left:12px;bottom:12px;min-height:40px;padding:0 12px;font-size:12px}
+  .compare-button .icon{width:16px;height:16px}
   .is-finishing .console-right .pill-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .is-finishing .console-right .console-pill{padding:0 13px}
   .finish-hint{display:none}
   .booth-looks h2{font-size:22px}
   .booth-filter-grid,.strip-design-grid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;margin-inline:-16px;padding:4px 16px 10px;scrollbar-width:none}
@@ -711,7 +733,7 @@ onBeforeUnmount(() => {
   .look-choice{flex:0 0 80px;scroll-snap-align:start}.look-name{font-size:11px}.look-tag{display:none}
   .look-thumbnail{padding:3px 3px 10px}.is-selected .look-thumbnail{padding:2px 2px 9px}
   .look-check{width:16px;height:16px;bottom:5px;right:5px;font-size:10px}
-  .strip-design-choice{flex:0 0 112px;scroll-snap-align:start}.design-thumbnail{height:140px}.strip-design-choice .look-tag{display:none}
+  .strip-design-choice{flex:0 0 104px;scroll-snap-align:start}.design-thumbnail{height:clamp(110px,18dvh,150px)}.strip-design-choice .look-tag{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   .ring-progress,.tray-slot img,.bulbs,.chasing .bulbs,.booth-viewfinder .booth-captured,.shutter:not(:disabled){animation:none}
