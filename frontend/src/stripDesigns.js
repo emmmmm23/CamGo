@@ -44,6 +44,14 @@ function drawStamp(context, design, text, x, y, base) {
   context.restore();
 }
 
+// Shrinks the font until the caption fits, so long captions stay readable instead of being squashed sideways.
+function fillCaption(context, text, x, y, maxWidth, size) {
+  context.font = `italic ${size}px Georgia, serif`;
+  const width = context.measureText?.(text).width || 0;
+  if (width > maxWidth) context.font = `italic ${Math.floor(size * maxWidth / width)}px Georgia, serif`;
+  context.fillText(text, x, y, maxWidth);
+}
+
 let artworkPromise;
 export function loadStripArtwork() {
   artworkPromise ||= Promise.all(stripDesigns.filter(design => design.artwork || design.frame).map(design => new Promise(resolve => {
@@ -87,10 +95,10 @@ function drawFrameStrip(context, capture, design, effect, stamp, caption) {
     drawPhotoFinish(context, source.width * left, y, photoWidth, photoHeight, effect, shot + 1);
   }
   context.drawImage(frame, 0, bottomSource, fw, fh - bottomSource, 0, topHeight + middleHeight, source.width, bottomHeight);
-  context.fillStyle = design.ink; context.font = `italic ${Math.round(source.width * .032)}px Georgia, serif`;
+  context.fillStyle = design.ink;
   context.textAlign = 'center'; context.textBaseline = 'middle';
   const captionY = stamp ? totalHeight - footer + source.width * .07 : totalHeight - footer / 2;
-  context.fillText(caption, source.width / 2, captionY, source.width * .85);
+  fillCaption(context, caption, source.width / 2, captionY, source.width * .85, Math.round(source.width * .032));
   if (stamp) drawStamp(context, design, stamp, source.width / 2, captionY + source.width * .05, source.width);
   return totalHeight;
 }
@@ -190,11 +198,10 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
     drawMotif(context, design, W / 2, H + captionFooter * .25, base * .018);
   }
   context.fillStyle = design.ink;
-  context.font = `italic ${Math.round(base * .036)}px Georgia, serif`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   const captionY = H + captionFooter * (design.artwork ? .84 : .65);
-  context.fillText(caption, W / 2, captionY, W * .85);
+  fillCaption(context, caption, W / 2, captionY, W * .85, Math.round(base * .036));
   if (stamp) drawStamp(context, design, stamp, W / 2, captionY + base * .05, base);
   return canvas;
 }

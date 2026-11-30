@@ -14,7 +14,8 @@ const mobileMenuOpen = ref(false);
 const menuButton = ref(null);
 const page = ref(null);
 const lookPhoto = ref(null);
-function openCamera(filter = activeFilter.value) { window.location.hash = `camera?filter=${encodeURIComponent(filter)}`; }
+const pickedLook = ref(false);
+function openCamera(filter = pickedLook.value ? activeFilter.value : 'original') { window.location.hash = `camera?filter=${encodeURIComponent(filter)}`; }
 function closeMenu(event) {
   if (!mobileMenuOpen.value) return;
   mobileMenuOpen.value = false;
@@ -252,12 +253,12 @@ onBeforeUnmount(() => {
           </figure>
           <div class="look-picker">
             <div class="look-grid" role="group" aria-label="Choose a filter">
-              <button v-for="filter in photoFilters" :key="filter.id" type="button" class="look-chip" :aria-pressed="activeFilter === filter.id" data-reveal-item @click="activeFilter = filter.id">
+              <button v-for="filter in photoFilters" :key="filter.id" type="button" class="look-chip" :aria-pressed="activeFilter === filter.id" data-reveal-item @click="activeFilter = filter.id; pickedLook = true">
                 <span class="chip-thumb"><img src="/assets/portrait.jpg" alt="" :style="{ filter: filterEffects[filter.id] }" loading="lazy"><FilterFinish :filter="filter.id" :width="120" :height="120" /></span>
                 <span class="chip-name">{{ filter.name }}</span>
               </button>
             </div>
-            <button class="cta cta-secondary" type="button" @click="openCamera()">Shoot with {{ activeLook.name }}<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+            <button class="cta cta-secondary" type="button" @click="openCamera(activeFilter)">Shoot with {{ activeLook.name }}<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
           </div>
         </div>
       </section>

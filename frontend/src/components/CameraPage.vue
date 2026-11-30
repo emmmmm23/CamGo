@@ -12,6 +12,7 @@ import { animate, createTimeline, spring, stagger, utils } from 'animejs';
 
 const props = defineProps({ initialFilter: { type: String, default: 'original' } });
 const activeFilter = ref(Object.hasOwn(filterEffects, props.initialFilter) ? props.initialFilter : 'original');
+watch(() => props.initialFilter, id => { if (Object.hasOwn(filterEffects, id)) setFilter(id); });
 const selectedLook = computed(() => filters.find(filter => filter.id === activeFilter.value));
 const heading = ref(null);
 const page = ref(null);
@@ -74,6 +75,11 @@ const editingStrip = computed(() => hasPhoto.value && capturedShotCount.value > 
 const editorTab = ref('frames');
 const panel = computed(() => editingStrip.value ? editorTab.value : 'filters');
 const editorTabs = [{ id: 'frames', name: 'Frames' }, { id: 'filters', name: 'Filters' }, { id: 'layout', name: 'Layout' }];
+function stepTab(by) {
+  const index = Math.max(0, Math.min(editorTabs.length - 1, editorTabs.findIndex(tab => tab.id === editorTab.value) + by));
+  editorTab.value = editorTabs[index].id;
+  nextTick(() => document.getElementById(`tab-${editorTab.value}`)?.focus());
+}
 const recommendations = computed(() => editingStrip.value ? recommendFilters(selectedStripDesign.value) : []);
 const recommendedIds = computed(() => recommendations.value.map(pick => pick.id));
 const orderedFilters = computed(() => [...filters].sort((a, b) => (recommendedIds.value.indexOf(a.id) + 1 || 99) - (recommendedIds.value.indexOf(b.id) + 1 || 99)));
@@ -275,11 +281,13 @@ function cancelGesture() { clearTimeout(gesture?.hold); gesture = undefined; end
 
 // Finish actions: a second tap confirms discarding an unsaved result.
 const kept = ref(false);
+const keptVideo = ref(false);
+const unsaved = computed(() => !kept.value ? 'Your edit isn’t downloaded yet.' : clip.value && clip.value.status !== 'unavailable' && !keptVideo.value ? 'Your video isn’t saved yet.' : '');
 const confirmRetake = ref(false);
 const justSaved = ref(false);
 let confirmTimer, savedTimer;
 function onRetake() {
-  if (!kept.value && !confirmRetake.value) {
+  if (unsaved.value && !confirmRetake.value) {
     confirmRetake.value = true;
     clearTimeout(confirmTimer);
     confirmTimer = setTimeout(() => { confirmRetake.value = false; }, 3000);
@@ -291,7 +299,7 @@ function onRetake() {
 function onDownload() { kept.value = true; justSaved.value = true; clearTimeout(savedTimer); savedTimer = setTimeout(() => { justSaved.value = false; }, 2000); }
 const justSavedVideo = ref(false);
 let videoSavedTimer;
-function onSaveVideo() { kept.value = true; justSavedVideo.value = true; clearTimeout(videoSavedTimer); videoSavedTimer = setTimeout(() => { justSavedVideo.value = false; }, 2000); }
+function onSaveVideo() { keptVideo.value = true; justSavedVideo.value = true; clearTimeout(videoSavedTimer); videoSavedTimer = setTimeout(() => { justSavedVideo.value = false; }, 2000); }
 function onShare() { kept.value = true; sharePhoto(); }
 function onLayout(id) { stripLayout.value = id; changeLayout(id); }
 
@@ -337,7 +345,7 @@ watch(shotsTaken, (taken, previous) => {
 }, { flush: 'post' });
 // Motion clip playback is always user-triggered and ends back on the photo.
 const playingClip = ref(false);
-watch(() => clip.value?.url, () => { playingClip.value = false; });
+watch(() => clip.value?.url, () => { playingClip.value = false; keptVideo.value = false; });
 watch(() => clip.value?.status, status => {
   if (status !== 'ready' || calm()) return;
   const actions = page.value?.querySelectorAll('.clip-action, .video-pill');
@@ -388,7 +396,7 @@ onBeforeUnmount(() => {
             <video v-if="hasPhoto && playingClip && clip?.url" class="booth-clip" :src="clip.url" autoplay muted playsinline controls aria-label="Your motion clip" @ended="playingClip = false"></video>
             <img v-if="!cameraReady && !hasPhoto" class="booth-sample" src="/assets/coast.jpg" alt="Mountain lake showing a sample of your selected filter" :style="{ filter: cameraFilter }">
             <div v-if="cameraReady && !hasPhoto" class="viewfinder-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-            <div v-if="countdown" class="countdown-overlay" role="status" aria-live="polite">
+            <div v-if="countdown" class="countdown-overlay" aria-hidden="true">
               <div class="countdown-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-track" cx="50" cy="50" r="45"/><circle :key="`${shotsTaken}-${countdown}`" class="ring-progress" cx="50" cy="50" r="45"/></svg><span ref="countNumber">{{ countdown }}</span></div>
               <p>{{ countdown === 1 ? 'Say cheese!' : shotCount === 1 ? 'Get ready' : `Photo ${shotsTaken + 1} of ${shotCount}` }}</p>
             </div>
@@ -443,7 +451,7 @@ onBeforeUnmount(() => {
 
         <aside v-if="hasPhoto" class="booth-looks" aria-labelledby="looks-title">
           <h2 id="looks-title" class="squiggle">Make it yours.</h2>
-          <p class="looks-intro">Try frames, filters, and layouts. Your photos stay the same.</p>
+          <p class="looks-intro">{{ editingStrip ? 'Try frames, filters, and layouts. Your photos stay the same.' : 'Try another filter. Your photo stays the same.' }}</p>
 
           <div v-if="editingStrip" class="print-tools">
             <label class="stamp-toggle">
@@ -467,7 +475,7 @@ onBeforeUnmount(() => {
             </div>
           </form>
           <div v-if="editingStrip" class="editor-options" role="tablist" aria-label="Edit your photos">
-            <button v-for="tab in editorTabs" :id="`tab-${tab.id}`" :key="tab.id" role="tab" :aria-selected="editorTab === tab.id" :aria-controls="`panel-${tab.id}`" @click="editorTab = tab.id">{{ tab.name }}</button>
+            <button v-for="tab in editorTabs" :id="`tab-${tab.id}`" :key="tab.id" role="tab" :aria-selected="editorTab === tab.id" :aria-controls="`panel-${tab.id}`" :tabindex="editorTab === tab.id ? 0 : -1" @click="editorTab = tab.id" @keydown.left.prevent="stepTab(-1)" @keydown.right.prevent="stepTab(1)" @keydown.home.prevent="stepTab(-editorTabs.length)" @keydown.end.prevent="stepTab(editorTabs.length)">{{ tab.name }}</button>
           </div>
 
           <fieldset v-if="panel === 'frames'" id="panel-frames" class="panel-fieldset" role="tabpanel" aria-labelledby="tab-frames" :disabled="isSaving">
@@ -512,13 +520,13 @@ onBeforeUnmount(() => {
         <span class="switch" aria-hidden="true"></span>
         <span class="clip-text"><strong>Motion clip</strong><small>{{ canRecordClip ? 'Save a short video with your photo.' : 'Video clips aren’t supported in this browser.' }}</small></span>
       </label>
-      <p class="booth-status" :class="{ urgent: confirmRetake }" role="status">{{ confirmRetake ? 'Your edit isn’t downloaded yet. Tap again to discard it.' : cameraStatus }}</p>
+      <p class="booth-status" :class="{ urgent: confirmRetake }" role="status">{{ confirmRetake ? `${unsaved} Tap again to discard it.` : cameraStatus }}</p>
 
       <div class="booth-console">
         <div class="console-left">
           <button v-if="hasPhoto" type="button" class="console-pill retake-button" :class="{ confirming: confirmRetake }" :aria-label="confirmRetake ? 'Tap again to discard' : 'Retake'" @click="onRetake"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span class="pill-text">{{ confirmRetake ? 'Tap again' : 'Retake' }}</span></button>
           <div v-else-if="isCapturing || isSaving" class="shot-tray" role="img" :aria-label="`${shotsTaken} of ${shotCount} photos taken`">
-            <span v-for="slot in shotCount" :key="slot" class="tray-slot" :class="{ filled: shotThumbs[slot - 1], next: isCapturing && slot === shotsTaken + 1 }"><img v-if="shotThumbs[slot - 1]" :src="shotThumbs[slot - 1]" alt=""><template v-else>{{ slot }}</template></span>
+            <span v-for="slot in shotCount" :key="slot" class="tray-slot" :class="{ filled: shotThumbs[slot - 1], next: isCapturing && slot === shotsTaken + 1 }"><img v-if="shotThumbs[slot - 1]" :src="shotThumbs[slot - 1]" alt="" :style="{ filter: cameraFilter }"><template v-else>{{ slot }}</template></span>
           </div>
           <button v-else ref="layoutButton" type="button" class="console-pill layout-button" :aria-expanded="layoutOpen" aria-controls="layout-grid" :aria-label="`Layout: ${summary}`" @click="toggleLayout">
             <span class="format-icon" :class="`is-${format.count === 1 ? 'single' : format.layout}`" aria-hidden="true"><i v-for="cell in format.count" :key="cell"></i></span>
@@ -832,14 +840,13 @@ onBeforeUnmount(() => {
   .is-finishing .booth-stage{flex-direction:column;gap:10px}
   .is-finishing .stage-frame{flex:1 1 52%;min-height:220px;padding:10px;overflow:hidden}
   .is-finishing .booth-looks{flex:1 1 48%;min-height:230px;padding:12px 14px 14px;border-radius:18px}
-  .is-finishing .booth-filter-grid,.is-finishing .strip-design-grid{margin-inline:-14px;padding-inline:14px}
+  .is-finishing .booth-filter-grid,.is-finishing .strip-design-grid{margin-inline:-14px;padding-inline:14px;scroll-padding-inline:14px}
   .is-finishing .booth-looks{overflow-x:hidden}
   .is-finishing .booth-looks>h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .is-finishing .looks-intro{display:none}
   .is-finishing .print-tools{margin-top:0}
   .is-finishing .stamp-text small{font-size:11px}
   .is-finishing .editor-options{margin-top:8px}
-  .is-finishing .editor-options button{min-height:42px}
   .is-finishing .panel-fieldset{margin-top:12px}
   .is-finishing .booth-privacy{display:none}
   .is-finishing .booth-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
@@ -855,16 +862,16 @@ onBeforeUnmount(() => {
   .is-finishing .console-left .pill-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .is-finishing .console-left .console-pill,.is-finishing .console-right .console-pill{width:48px;min-height:48px;padding:0;justify-content:center}
   .is-finishing .console-right{gap:8px}
-  .compare-button{left:12px;bottom:12px;min-height:40px;padding:0 12px;font-size:12px}
+  .compare-button{left:12px;bottom:12px;padding:0 12px;font-size:12px}
   .clip-actions{right:12px;bottom:12px;flex-direction:column;align-items:flex-end;gap:6px}
-  .clip-action{min-height:40px;padding:0 12px;font-size:12px}
+  .clip-action{padding:0 12px;font-size:12px}
   .rec-indicator{top:14px;left:14px}
   .clip-toggle{margin-top:4px;justify-content:flex-start}
   .compare-button .icon{width:16px;height:16px}
   .is-finishing .console-right .pill-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .finish-hint{display:none}
   .booth-looks h2{font-size:22px}
-  .booth-filter-grid,.strip-design-grid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;margin-inline:-16px;padding:4px 16px 10px;scrollbar-width:none}
+  .booth-filter-grid,.strip-design-grid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;margin-inline:-16px;padding:4px 16px 10px;scroll-padding-inline:16px;scrollbar-width:none}
   .booth-filter-grid::-webkit-scrollbar,.strip-design-grid::-webkit-scrollbar{display:none}
   .look-choice{flex:0 0 80px;scroll-snap-align:start}.look-name{font-size:11px}.look-tag{display:none}
   .look-thumbnail{padding:3px 3px 10px}.is-selected .look-thumbnail{padding:2px 2px 9px}

@@ -120,3 +120,22 @@ test('prints the date under the caption on every strip design without moving the
     assert.deepEqual(stamped.photos, plain.photos, 'photos never move');
   }
 });
+
+test('a caption too wide for the print shrinks its font instead of being squashed', () => {
+  const source = { width: 1370, height: 3060 };
+  const fonts = [];
+  const context = {
+    ...recordingContext([]),
+    // 1px of width per character per pixel of font size.
+    measureText(text) { return { width: text.length * Number(/(\d+)px/.exec(this.font)[1]) }; },
+    fillText(text, x, y, maxWidth) { fonts.push({ text, size: Number(/(\d+)px/.exec(this.font)[1]), maxWidth }); },
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
+  const capture = { canvas: source, width: 1280, height: 960, border: 45, count: 3, layout: 'strip' };
+  createStripCanvas(capture, 'classic', undefined, 'none', { caption: 'short' });
+  createStripCanvas(capture, 'classic', undefined, 'none', { caption: 'W'.repeat(60) });
+  const [short, long] = fonts;
+  assert.equal(short.size, Math.round(1370 * .036), 'short captions keep the design size');
+  assert.ok(long.size < short.size, 'long captions get a smaller font');
+  assert.ok(long.text.length * long.size <= long.maxWidth, 'and then fit without squashing');
+});

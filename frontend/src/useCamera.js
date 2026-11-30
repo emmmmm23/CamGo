@@ -275,7 +275,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         renderedFilter = filter;
         stripPreviews.value = previews;
         isSaving.value = false;
-        cameraStatus.value = capturedStrip.count > 1 ? 'Your strip is ready. Download it or try another design or filter.' : 'Your photo is ready. Download it or try another filter.';
+        cameraStatus.value = capturedStrip.count > 1 ? `Your ${capturedStrip.layout} is ready. Download it or try another design or filter.` : 'Your photo is ready. Download it or try another filter.';
         onSaved?.();
       }, 'image/jpeg', .94);
     } catch { if (revision === designRevision) failed(); }
@@ -334,7 +334,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     }
   }
   function downloadName() { return capturedShotCount.value > 1 ? `capturo-${selectedStripDesign.value}-${capturedLayout.value}.jpg` : 'capturo-moment.jpg'; }
-  function clipName() { return `capturo-${capturedShotCount.value > 1 ? capturedLayout.value : 'moment'}.${clip.value?.extension || 'webm'}`; }
+  function clipName() { return downloadName().replace(/jpg$/, clip.value?.extension || 'webm'); }
   function retakePhoto() { cancelCapture(); clearPhoto(); cameraStatus.value = cameraReady.value ? 'Ready for one more take.' : 'Enable your camera to take another.'; }
   window.addEventListener('pagehide', stopCamera);
   onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); stopCamera(); });
