@@ -20,11 +20,11 @@ test('reports no support where MediaRecorder or canvas capture is missing', () =
   assert.equal(clipSupported(), false);
 });
 
-test('timelapse speed fits any session into about three seconds', () => {
-  assert.equal(timelapseRate(13), 13 / 3, '4-photo session');
-  assert.equal(timelapseRate(10), 10 / 3, '3-photo session');
-  assert.equal(timelapseRate(4), 4 / 3, 'single photo');
-  assert.equal(timelapseRate(3.05), 1, 'already short enough stays real time');
+test('timelapse speed fits any session into about 5.5 seconds', () => {
+  assert.equal(timelapseRate(13), 13 / 5.5, '4-photo session');
+  assert.equal(timelapseRate(10), 10 / 5.5, '3-photo session');
+  assert.equal(timelapseRate(4), 1, 'a single photo is already short enough');
+  assert.equal(timelapseRate(5.7), 1, 'within 5% of the target stays real time');
   assert.equal(timelapseRate(120), 16, 'capped at the browser playback limit');
   assert.equal(timelapseRate(Infinity), 1);
   assert.equal(timelapseRate(NaN), 1);
