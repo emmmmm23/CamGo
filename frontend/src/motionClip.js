@@ -17,10 +17,28 @@ export function timelapseRate(seconds, target = 5.5) {
   return Math.min(16, seconds / target);
 }
 
+// Weak phones (few cores or little memory) record smaller and slower so the booth stays smooth.
+export function lowPowerDevice(nav = typeof navigator === 'undefined' ? {} : navigator) {
+  return (nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory || 8) <= 4;
+}
+// Skips frames while the last one was expensive: a frame that took `cost` ms blocks the next for 3×cost,
+// so recording never takes more than about a third of the main thread, however slow the phone is.
+export function throttledFrames(draw, now = () => performance.now()) {
+  let next = -Infinity;
+  return () => {
+    const start = now();
+    if (start < next) return false;
+    draw();
+    next = start + (now() - start) * 3;
+    return true;
+  };
+}
+
 // Records a canvas while `draw` repaints it on a timer (not requestAnimationFrame, which stops in hidden views).
 function recordCanvas(canvas, draw, fps) {
-  draw();
-  const timer = setInterval(draw, 1000 / fps);
+  const frame = throttledFrames(draw);
+  frame();
+  const timer = setInterval(frame, 1000 / fps);
   const output = canvas.captureStream(fps);
   let released = false;
   const release = () => {
@@ -31,7 +49,9 @@ function recordCanvas(canvas, draw, fps) {
   };
   try {
     const mimeType = pickClipFormat(type => MediaRecorder.isTypeSupported(type));
-    const recorder = new MediaRecorder(output, { ...(mimeType && { mimeType }), videoBitsPerSecond: 2_500_000 });
+    // About 4 bits per pixel per second: ~1.6 Mbps at 640×360, plenty for a phone keepsake and light to encode.
+    const videoBitsPerSecond = Math.max(600_000, Math.min(2_500_000, Math.round(canvas.width * canvas.height * 7)));
+    const recorder = new MediaRecorder(output, { ...(mimeType && { mimeType }), videoBitsPerSecond });
     const chunks = [];
     recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
     const finished = new Promise((resolve, reject) => {
@@ -67,7 +87,7 @@ function makeCanvas(width, height) {
 
 // Records the live camera through a canvas so the clip carries the same filter, finish, and mirroring as the still.
 // Video only: the camera stream is reused and no microphone is ever requested.
-export async function startClipRecording({ stream, effect = 'none', mirror = false, fps = 30, maxWidth = 960 }) {
+export async function startClipRecording({ stream, effect = 'none', mirror = false, fps = lowPowerDevice() ? 20 : 24, maxWidth = lowPowerDevice() ? 480 : 640 }) {
   if (!clipSupported() || !stream) throw new Error('Video recording is not supported here.');
   const source = document.createElement('video');
   source.muted = true;
@@ -100,7 +120,7 @@ export async function startClipRecording({ stream, effect = 'none', mirror = fal
 
 // Turns a real-time clip into a ~5.5-second timelapse by replaying it fast into a fresh recording.
 // Returns the original clip when it is already short or the browser can't replay it.
-export async function makeTimelapse(blob, { target = 5.5, fps = 30 } = {}) {
+export async function makeTimelapse(blob, { target = 5.5, fps = lowPowerDevice() ? 20 : 24 } = {}) {
   const url = URL.createObjectURL(blob);
   const video = document.createElement('video');
   video.muted = true;
