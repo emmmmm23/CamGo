@@ -659,7 +659,7 @@ test('a 3-photo strip records one clip across every countdown and stops a second
   await flush();
   assert.equal(log.stopped, 1);
   assert.equal(camera.clip.value.status, 'ready');
-  assert.equal(camera.clipName(), 'capturo-strip.mp4');
+  assert.equal(camera.clipName(), 'capturo-classic-strip.mp4');
 });
 
 test('cancelling a strip session mid-way discards its clip', async t => {
@@ -778,7 +778,7 @@ test('grid and row clips are named after their layout', async t => {
     pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
     t.mock.timers.tick(1000);
     await flush();
-    assert.equal(camera.clipName(), `capturo-${layout}.mp4`);
+    assert.equal(camera.clipName(), `capturo-classic-${layout}.mp4`);
   }
 });
 
