@@ -134,7 +134,7 @@ const isCoarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer:
 const snapshot = ref('/assets/portrait.jpg');
 const shotThumbs = ref([]);
 // Takes shot per session: what the print needs plus the spares people can swap in afterwards.
-const plannedTakes = computed(() => (hasPhoto.value ? capturedShotCount.value : [3, 4].includes(shotCount.value) ? shotCount.value : 1) + spareTakes);
+const plannedTakes = computed(() => { const count = hasPhoto.value ? capturedShotCount.value : [3, 4].includes(shotCount.value) ? shotCount.value : 1; return count === 1 ? 1 : count + spareTakes; });
 function grabFrame(width) {
   const source = video.value;
   if (!source?.videoWidth) return '';
@@ -614,7 +614,7 @@ onBeforeUnmount(() => {
 
         <aside v-if="hasPhoto" class="booth-looks" aria-labelledby="looks-title">
           <h2 id="looks-title" class="squiggle">Make it yours.</h2>
-          <p class="looks-intro">{{ editingStrip ? 'Try frames, filters, and layouts. Swap in a spare take under Photos.' : 'Pick your favourite take, then try a filter.' }}</p>
+          <p class="looks-intro">{{ editingStrip ? 'Try frames, filters, and layouts. Swap in a spare take under Photos.' : 'Try another filter. Your photo stays the same.' }}</p>
 
           <div v-if="editingStrip" class="print-tools">
             <label class="stamp-toggle">
@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
             <button v-for="tab in editorTabs" :id="`tab-${tab.id}`" :key="tab.id" role="tab" :aria-selected="editorTab === tab.id" :aria-controls="`panel-${tab.id}`" :tabindex="editorTab === tab.id ? 0 : -1" @click="editorTab = tab.id" @keydown.left.prevent="stepTab(-1)" @keydown.right.prevent="stepTab(1)" @keydown.home.prevent="stepTab(-editorTabs.length)" @keydown.end.prevent="stepTab(editorTabs.length)">{{ tab.name }}</button>
           </div>
 
-          <section v-if="hasPhoto && (panel === 'photos' || !editingStrip)" :id="editingStrip ? 'panel-photos' : undefined" class="photos-panel" :role="editingStrip ? 'tabpanel' : undefined" :aria-labelledby="editingStrip ? 'tab-photos' : 'reorder-title'">
+          <section v-if="panel === 'photos'" id="panel-photos" class="photos-panel" role="tabpanel" aria-labelledby="tab-photos">
             <h3 id="reorder-title" class="reorder-title">{{ capturedShotCount === 1 ? 'Your photo' : 'Your photos' }}</h3>
             <p id="reorder-hint" class="reorder-hint">{{ picked !== null ? `Now tap where ${slotName(picked)} goes.` : capturedShotCount === 1 ? 'Like a spare take better? Drag it onto your photo, or tap it and then tap your photo.' : 'Drag photos to reorder them, or drag a spare take onto a photo to swap it in. You can also tap one, then tap where it goes.' }}</p>
             <div ref="reorderGrid" :class="{ 'is-dragging': dragging !== null }">
@@ -736,7 +736,8 @@ onBeforeUnmount(() => {
           <button v-if="isCapturing" class="cancel-session" @click="cancelCapture">Cancel<kbd v-if="!isCoarse">Esc</kbd></button>
           <template v-else>
             <button v-if="hasPhoto && canShare()" type="button" class="console-pill" :disabled="isSaving" aria-label="Share" @click="onShare"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 12v9h14v-9"/></svg><span class="pill-text">Share</span></button>
-            <button ref="effectsButton" type="button" class="console-pill effects-button" :aria-expanded="effectsOpen" aria-controls="effects-grid" :disabled="isSaving" @click="toggleEffects"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="pill-text">{{ effectsOpen ? 'Done' : 'Effects' }}</span></button>
+            <!-- After a photo, the editor's Filters tab already picks the filter, so Effects is only for the live camera. -->
+            <button v-if="!hasPhoto" ref="effectsButton" type="button" class="console-pill effects-button" :aria-expanded="effectsOpen" aria-controls="effects-grid" :disabled="isSaving" @click="toggleEffects"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="pill-text">{{ effectsOpen ? 'Done' : 'Effects' }}</span></button>
           </template>
         </div>
       </div>

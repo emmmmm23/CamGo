@@ -172,7 +172,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     if (!video.value?.videoWidth || !stream || !cameraReady.value || hasPhoto.value || isSaving.value || isCapturing.value) return;
     const count = [3, 4].includes(shotCount.value) ? shotCount.value : 1;
     // Spare takes are stacked under the printed rows, so people can swap a better one in afterwards.
-    const takes = count + spareTakes;
+    const takes = count === 1 ? 1 : count + spareTakes; // a single photo is one shot; only strips get spares
     const width = video.value.videoWidth;
     const height = video.value.videoHeight;
     const border = count > 1 ? Math.round(width * .035) : 0;
