@@ -8,6 +8,7 @@ import { recommendFilters } from '../filterRecommendations.js';
 import { formatStampDate, stripLayouts } from '../stripDesigns.js';
 import { fitGrid } from '../fitGrid.js';
 import { clipSupported } from '../motionClip.js';
+import { playPrinterSound, unlockPrinterSound } from '../printerSound.js';
 import { animate, createTimeline, spring, stagger, utils } from 'animejs';
 
 const props = defineProps({ initialFilter: { type: String, default: 'original' } });
@@ -63,7 +64,7 @@ const canRecordClip = clipSupported();
 const format = computed(() => formats.find(item => item.count === shotCount.value && (item.count === 1 || item.layout === stripLayout.value)));
 function chooseFormat(item) { shotCount.value = item.count; stripLayout.value = item.layout; }
 
-const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison } = useCamera(activeFilter, shotCount, stripLayout, dateStamp, motionClip);
+const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, reorderShots, renderComparison, spareTakes } = useCamera(activeFilter, shotCount, stripLayout, dateStamp, motionClip);
 
 const step = computed(() => hasPhoto.value ? 3 : isCapturing.value || isSaving.value ? 2 : 1);
 const layoutWords = { strip: 'strip', grid: 'grid', row: 'row' };
@@ -74,7 +75,7 @@ const summary = computed(() => {
 const editingStrip = computed(() => hasPhoto.value && capturedShotCount.value > 1);
 const editorTab = ref('frames');
 const panel = computed(() => editingStrip.value ? editorTab.value : 'filters');
-const editorTabs = [{ id: 'frames', name: 'Frames' }, { id: 'filters', name: 'Filters' }, { id: 'layout', name: 'Layout' }];
+const editorTabs = [{ id: 'frames', name: 'Frames' }, { id: 'photos', name: 'Photos' }, { id: 'filters', name: 'Filters' }, { id: 'layout', name: 'Layout' }];
 function stepTab(by) {
   const index = Math.max(0, Math.min(editorTabs.length - 1, editorTabs.findIndex(tab => tab.id === editorTab.value) + by));
   editorTab.value = editorTabs[index].id;
@@ -132,6 +133,8 @@ const isCoarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer:
 // Small frames of the user's own camera: filter thumbnails and the shot tray.
 const snapshot = ref('/assets/portrait.jpg');
 const shotThumbs = ref([]);
+// Takes shot per session: what the print needs plus the spares people can swap in afterwards.
+const plannedTakes = computed(() => (hasPhoto.value ? capturedShotCount.value : [3, 4].includes(shotCount.value) ? shotCount.value : 1) + spareTakes);
 function grabFrame(width) {
   const source = video.value;
   if (!source?.videoWidth) return '';
@@ -152,7 +155,7 @@ watch(cameraReady, ready => {
   firstSnapshot = setTimeout(refresh, 500);
   snapshotTimer = setInterval(refresh, 3000);
 });
-const thumbSource = computed(() => (hasPhoto.value && shotThumbs.value[0]) || snapshot.value);
+const thumbSource = computed(() => (hasPhoto.value && shotThumbs.value[shotOrder.value[0] ?? 0]) || snapshot.value);
 
 const flashKey = ref(0);
 watch(shotsTaken, (taken, previous) => {
@@ -172,7 +175,14 @@ const videoRatio = ref(4 / 3);
 const printRatio = ref(3 / 4);
 const frameRatio = computed(() => hasPhoto.value ? printRatio.value : cameraReady.value ? videoRatio.value : 4 / 3);
 function onVideoMeta() { const source = video.value; if (source?.videoWidth) videoRatio.value = source.videoWidth / source.videoHeight; }
-function onPrintLoad(event) { const print = event.target; if (print.naturalWidth) printRatio.value = print.naturalWidth / print.naturalHeight; }
+function onPrintLoad(event) { const print = event.target; if (print.naturalWidth) printRatio.value = print.naturalWidth / print.naturalHeight; nextTick(placeSlot); }
+// The print slot sits right on top of the print and is just wider than it, like the mouth of a real booth printer.
+function placeSlot() {
+  const frame = stageFrame.value, finder = frame?.querySelector('.booth-viewfinder.is-print'), slot = frame?.querySelector('.print-slot');
+  if (!finder || !slot) return;
+  const outer = frame.getBoundingClientRect(), inner = finder.getBoundingClientRect();
+  Object.assign(slot.style, { left: `${inner.left - outer.left + inner.width / 2}px`, top: `${inner.top - outer.top - 5}px`, width: `${inner.width + 16}px` });
+}
 
 // Filter stepping: swipe on the stage, arrow keys, or the Effects grid.
 const filterToast = ref('');
@@ -302,8 +312,120 @@ let videoSavedTimer;
 function onSaveVideo() { keptVideo.value = true; justSavedVideo.value = true; clearTimeout(videoSavedTimer); videoSavedTimer = setTimeout(() => { justSavedVideo.value = false; }, 2000); }
 function onShare() { kept.value = true; sharePhoto(); }
 function onLayout(id) { stripLayout.value = id; changeLayout(id); }
+// Photos: the first capturedShotCount slots are printed, the rest are spare takes. Drag a card onto a slot, or tap one and then
+// tap its new slot (the single-pointer alternative), or use arrow keys. Inside the print a photo moves and the others shift over;
+// between the print and the spares two takes swap places.
+// The cards answer instantly; the full-size strip reprints once things settle, so a heavy reprint never stalls a gesture.
+const ordinals = ['1st', '2nd', '3rd', '4th'];
+const reorderGrid = ref(null);
+const shotOrder = ref([]); // shotOrder[slot] = which shot (and thumbnail) sits in that slot
+const picked = ref(null), dragging = ref(null), reorderNote = ref('');
+let printedOrder = [], printTimer, drag, skipClick = false;
+watch([hasPhoto, capturedShotCount], () => {
+  clearTimeout(printTimer);
+  shotOrder.value = hasPhoto.value ? [...Array(plannedTakes.value).keys()] : [];
+  printedOrder = [...shotOrder.value];
+  picked.value = dragging.value = null; reorderNote.value = '';
+}, { immediate: true });
+const shotCards = () => [...(reorderGrid.value?.querySelectorAll('.reorder-card') || [])];
+const printedSlots = computed(() => shotOrder.value.slice(0, capturedShotCount.value).map((shot, slot) => ({ shot, slot })));
+const spareSlots = computed(() => shotOrder.value.slice(capturedShotCount.value).map((shot, index) => ({ shot, slot: capturedShotCount.value + index })));
+function arranged(order, from, to) {
+  const next = [...order];
+  if (from < capturedShotCount.value && to < capturedShotCount.value) next.splice(to, 0, next.splice(from, 1)[0]);
+  else [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+const slotName = slot => slot < capturedShotCount.value ? (capturedShotCount.value === 1 ? 'your photo' : `the ${ordinals[slot]} photo`) : `spare take ${slot - capturedShotCount.value + 1}`;
+function printOrder() {
+  if (drag?.moved) { printTimer = setTimeout(printOrder, 250); return; } // never block the main thread mid-drag
+  const previous = printedOrder, next = [...shotOrder.value];
+  if (reorderShots(next.map(shot => previous.indexOf(shot)), { onFail: () => { printedOrder = previous; shotOrder.value = [...previous]; } })) printedOrder = next;
+}
+async function placeShot(from, to, { refocus } = {}) {
+  if (from === to || to < 0 || to >= shotOrder.value.length) return;
+  const cards = shotCards();
+  utils.remove(cards); // stop any slide in flight so it can't fight the new one
+  const before = new Map(cards.map(card => [card.dataset.shot, card.getBoundingClientRect()]));
+  const moved = shotOrder.value[from], next = arranged(shotOrder.value, from, to);
+  const lifted = dragging.value !== null;
+  shotOrder.value = next; dragging.value = null;
+  reorderNote.value = to >= capturedShotCount.value ? 'Moved to the spare takes.' : from >= capturedShotCount.value ? `Spare take swapped in as ${slotName(to)}.` : `Photo moved to ${ordinals[to]} place.`;
+  clearTimeout(printTimer); printTimer = setTimeout(printOrder, calm() ? 0 : 350);
+  await nextTick();
+  // FLIP: every card starts where it was on screen and springs into its new slot.
+  shotCards().forEach(card => {
+    utils.set(card, { x: 0, y: 0, scale: 1 });
+    const old = before.get(card.dataset.shot), now = card.getBoundingClientRect();
+    if (!old || calm()) return;
+    const x = old.left - now.left, y = old.top - now.top, isMoved = card.dataset.shot === String(moved);
+    if (!x && !y && !(lifted && isMoved)) return;
+    animate(card, { x: [x, 0], y: [y, 0], scale: lifted && isMoved ? [1.06, 1] : 1, ease: bouncy });
+    // The slot's number stays put; it pops to say "this slot has a new photo".
+    const badge = card.parentElement.querySelector('.reorder-place');
+    if (badge) animate(badge, { scale: [.4, 1], rotate: [-25, 0], ease: bouncy, delay: 60 });
+  });
+  if (refocus) shotCards().find(card => card.dataset.shot === String(moved))?.focus({ preventScroll: true });
+}
+function onCardDown(event, slot) {
+  if (event.button > 0 || drag) return;
+  drag = { slot, target: slot, id: event.pointerId, x: event.clientX, y: event.clientY, el: event.currentTarget, moved: false };
+}
+// Where each card sits when `from` is dropped on `to`, as an offset from its own slot.
+function shiftCards(to) {
+  const { slot: from, cards, boxes } = drag;
+  const next = arranged(cards.map((_, slot) => slot), from, to);
+  cards.forEach((card, slot) => {
+    if (slot === from) return;
+    const lands = next.indexOf(slot);
+    const x = boxes[lands].left - boxes[slot].left, y = boxes[lands].top - boxes[slot].top;
+    if (calm()) utils.set(card, { x, y });
+    else animate(card, { x, y, duration: 170, ease: 'outQuad' });
+  });
+}
+function onCardMove(event) {
+  if (!drag || event.pointerId !== drag.id) return;
+  const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (!drag.moved) {
+    if (Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    try { drag.el.setPointerCapture(drag.id); } catch { /* pointer already gone; the drag still follows its events */ }
+    // Measure once: slots (the list items) never move, so the drag loop below reads no layout at all.
+    drag.cards = shotCards();
+    utils.remove(drag.cards);
+    drag.boxes = drag.cards.map(card => card.parentElement.getBoundingClientRect());
+    drag.baseX = parseFloat(utils.get(drag.el, 'x')) || 0; drag.baseY = parseFloat(utils.get(drag.el, 'y')) || 0;
+    picked.value = null; dragging.value = drag.slot;
+    if (!calm()) animate(drag.el, { scale: 1.06, duration: 120, ease: 'outQuad' });
+  }
+  utils.set(drag.el, { x: drag.baseX + dx, y: drag.baseY + dy });
+  const over = drag.boxes.findIndex(box => event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom);
+  if (over >= 0 && over !== drag.target) { drag.target = over; shiftCards(over); }
+}
+function onCardUp(event, cancelled = false) {
+  if (!drag || event.pointerId !== drag.id) return;
+  const { moved, slot, target, cards } = drag; drag = undefined;
+  if (!moved) return;
+  skipClick = true; setTimeout(() => { skipClick = false; });
+  if (!cancelled && target !== slot) { placeShot(slot, target); return; }
+  dragging.value = null;
+  if (calm()) utils.set(cards, { x: 0, y: 0, scale: 1 });
+  else animate(cards, { x: 0, y: 0, scale: 1, ease: bouncy });
+}
+function onCardTap(slot) {
+  if (skipClick) return;
+  if (picked.value === null) { picked.value = slot; reorderNote.value = `Picked up ${slotName(slot)}. Tap where it goes.`; return; }
+  const from = picked.value; picked.value = null;
+  if (from === slot) { reorderNote.value = 'Photo put back.'; return; }
+  placeShot(from, slot);
+}
+function onCardKey(event, slot) {
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+  if (step) { event.preventDefault(); picked.value = null; placeShot(slot, slot + step, { refocus: true }); }
+  else if (event.key === 'Escape' && picked.value !== null) { event.stopPropagation(); picked.value = null; reorderNote.value = 'Photo put back.'; }
+}
 
-function shoot() { effectsOpen.value = false; layoutOpen.value = false; if (cameraReady.value && !hasPhoto.value && !isSaving.value && !isCapturing.value) capturePhoto(); }
+function shoot() { unlockPrinterSound(); effectsOpen.value = false; layoutOpen.value = false; if (cameraReady.value && !hasPhoto.value && !isSaving.value && !isCapturing.value) capturePhoto(); }
 function onKey(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input, textarea, select, [contenteditable]')) return;
   const onControl = event.target.closest?.('button, a');
@@ -319,7 +441,7 @@ function onKey(event) {
 onMounted(() => {
   heading.value.focus({ preventScroll: true });
   window.addEventListener('keydown', onKey);
-  stageResize = new ResizeObserver(() => { if (effectsOpen.value) fitEffects(); });
+  stageResize = new ResizeObserver(() => { if (effectsOpen.value) fitEffects(); if (hasPhoto.value) placeSlot(); });
   if (stageFrame.value) stageResize.observe(stageFrame.value);
   // Already allowed on an earlier visit: skip the Enable camera card. Browsers without a 'camera' permission query keep the button.
   navigator.permissions?.query({ name: 'camera' }).then(status => { if (status.state === 'granted') startCamera(); }).catch(() => {});
@@ -353,14 +475,53 @@ watch(() => clip.value?.status, status => {
   const actions = page.value?.querySelectorAll('.clip-action, .video-pill');
   if (actions?.length) animate(actions, { scale: [.85, 1], opacity: [0, 1], ease: bouncy, delay: stagger(60), onComplete: () => actions.forEach(action => action.style.removeProperty('transform')) });
 }, { flush: 'post' });
-// The finished print swings like fresh paper, and the booth throws confetti.
-watch(hasPhoto, value => {
-  if (!value || calm()) return;
+// The print feeds out of the slot in motor-driven jerks, swings like fresh paper, and the booth throws confetti.
+let printFeed, stopPrinterSound;
+// Three short feeds with motor pauses, then the last stretch glides out as the rollers let go: [paper out, ms].
+const feedSteps = [[.2, 280], [.45, 300], [.7, 300], [1, 620]], feedPause = 140;
+watch(hasPhoto, async value => {
+  printFeed?.cancel(); printFeed = undefined; stopPrinterSound?.(); stopPrinterSound = undefined;
+  if (!value) return;
+  await nextTick(); placeSlot();
+  if (calm()) return;
   const sheet = page.value?.querySelector('.booth-looks');
   if (sheet) animate(sheet, { y: [80, 0], opacity: [0, 1], ease: spring({ bounce: .2, duration: 700 }), delay: 250, onComplete: () => sheet.style.removeProperty('transform') });
   const print = stageFrame.value?.querySelector('.booth-captured');
-  if (print) animate(print, { rotate: [0, -2.5, 1.5, -.6, 0], duration: 900, delay: 950, ease: 'outQuad' });
-  setTimeout(confettiBurst, 900);
+  const slot = stageFrame.value?.querySelector('.print-slot');
+  if (!print) { setTimeout(confettiBurst, 900); return; }
+  // Hidden inside the machine: shifted up by its own height and clipped at the slot, so only the part that is out shows.
+  // As it comes out it develops from pale to full colour, like fresh booth paper.
+  const paper = { out: 0 };
+  const feed = () => {
+    const inside = (1 - paper.out) * 100;
+    print.style.translate = `0 ${-inside}%`;
+    print.style.clipPath = `inset(${inside}% 0 -40px 0)`;
+    print.style.filter = `saturate(${.3 + .7 * paper.out}) brightness(${1.25 - .25 * paper.out}) drop-shadow(0 10px 18px #000a)`;
+  };
+  // The slot shudders while the motor runs. It uses `translate`, so its centring `transform` is never touched.
+  const shudder = () => { if (slot) slot.style.translate = `${(Math.random() - .5) * 2.4}px ${(Math.random() - .5) * 1.2}px`; };
+  const still = () => slot?.style.removeProperty('translate');
+  const release = () => { ['translate', 'clip-path', 'filter'].forEach(name => print.style.removeProperty(name)); still(); };
+  feed();
+  await print.decode?.().catch(() => {});
+  if (!hasPhoto.value || print !== stageFrame.value?.querySelector('.booth-captured')) return;
+  const timeline = createTimeline({ onComplete: () => {
+    release();
+    animate(print, { rotate: [0, -2.5, 1.5, -.6, 0], duration: 900, ease: 'outQuad' });
+    confettiBurst();
+  } });
+  const sound = [];
+  let at = 0;
+  feedSteps.forEach(([out, duration], step) => {
+    if (step) at += feedPause;
+    sound.push([at, duration]);
+    timeline.add(paper, { out, duration, ease: step === feedSteps.length - 1 ? 'outCubic' : 'inOutSine', onUpdate: () => { feed(); shudder(); }, onComplete: still }, at);
+    at += duration;
+  });
+  printFeed = timeline;
+  stopPrinterSound = playPrinterSound(sound);
+  // Safety net: if animation frames never run (a backgrounded tab), still hand over the print.
+  setTimeout(() => { if (printFeed === timeline && paper.out < 1) { timeline.cancel(); stopPrinterSound?.(); release(); } }, at + 1500);
 }, { flush: 'post' });
 onBeforeUnmount(() => {
   stageResize?.disconnect();
@@ -400,7 +561,7 @@ onBeforeUnmount(() => {
             <div v-if="cameraReady && !hasPhoto" class="viewfinder-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             <div v-if="countdown" class="countdown-overlay" aria-hidden="true">
               <div class="countdown-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-track" cx="50" cy="50" r="45"/><circle :key="`${shotsTaken}-${countdown}`" class="ring-progress" cx="50" cy="50" r="45"/></svg><span ref="countNumber">{{ countdown }}</span></div>
-              <p>{{ countdown === 1 ? 'Say cheese!' : shotCount === 1 ? 'Get ready' : `Photo ${shotsTaken + 1} of ${shotCount}` }}</p>
+              <p>{{ countdown === 1 ? 'Say cheese!' : plannedTakes === 1 ? 'Get ready' : `Take ${shotsTaken + 1} of ${plannedTakes}` }}</p>
             </div>
             <div v-if="flashKey" :key="flashKey" class="shot-flash" aria-hidden="true"></div>
           </div>
@@ -453,7 +614,7 @@ onBeforeUnmount(() => {
 
         <aside v-if="hasPhoto" class="booth-looks" aria-labelledby="looks-title">
           <h2 id="looks-title" class="squiggle">Make it yours.</h2>
-          <p class="looks-intro">{{ editingStrip ? 'Try frames, filters, and layouts. Your photos stay the same.' : 'Try another filter. Your photo stays the same.' }}</p>
+          <p class="looks-intro">{{ editingStrip ? 'Try frames, filters, and layouts. Swap in a spare take under Photos.' : 'Pick your favourite take, then try a filter.' }}</p>
 
           <div v-if="editingStrip" class="print-tools">
             <label class="stamp-toggle">
@@ -480,6 +641,30 @@ onBeforeUnmount(() => {
             <button v-for="tab in editorTabs" :id="`tab-${tab.id}`" :key="tab.id" role="tab" :aria-selected="editorTab === tab.id" :aria-controls="`panel-${tab.id}`" :tabindex="editorTab === tab.id ? 0 : -1" @click="editorTab = tab.id" @keydown.left.prevent="stepTab(-1)" @keydown.right.prevent="stepTab(1)" @keydown.home.prevent="stepTab(-editorTabs.length)" @keydown.end.prevent="stepTab(editorTabs.length)">{{ tab.name }}</button>
           </div>
 
+          <section v-if="hasPhoto && (panel === 'photos' || !editingStrip)" :id="editingStrip ? 'panel-photos' : undefined" class="photos-panel" :role="editingStrip ? 'tabpanel' : undefined" :aria-labelledby="editingStrip ? 'tab-photos' : 'reorder-title'">
+            <h3 id="reorder-title" class="reorder-title">{{ capturedShotCount === 1 ? 'Your photo' : 'Your photos' }}</h3>
+            <p id="reorder-hint" class="reorder-hint">{{ picked !== null ? `Now tap where ${slotName(picked)} goes.` : capturedShotCount === 1 ? 'Like a spare take better? Drag it onto your photo, or tap it and then tap your photo.' : 'Drag photos to reorder them, or drag a spare take onto a photo to swap it in. You can also tap one, then tap where it goes.' }}</p>
+            <div ref="reorderGrid" :class="{ 'is-dragging': dragging !== null }">
+              <ol class="reorder-grid" :class="{ 'is-single': capturedShotCount === 1 }" aria-label="Printed">
+                <li v-for="item in printedSlots" :key="item.shot" class="reorder-slot">
+                  <span v-if="capturedShotCount > 1" class="reorder-place" aria-hidden="true">{{ item.slot + 1 }}</span>
+                  <button type="button" class="reorder-card" :class="{ 'is-lifted': dragging === item.slot, 'is-picked': picked === item.slot, 'is-spare': item.slot >= capturedShotCount }" :data-shot="item.shot" :aria-pressed="picked === item.slot" :aria-label="`${slotName(item.slot)[0].toUpperCase()}${slotName(item.slot).slice(1)}${item.slot < capturedShotCount ? ', printed' : ', not printed'}. Arrow keys move it.`" aria-describedby="reorder-hint" @pointerdown="onCardDown($event, item.slot)" @pointermove="onCardMove" @pointerup="onCardUp" @pointercancel="onCardUp($event, true)" @click="onCardTap(item.slot)" @keydown="onCardKey($event, item.slot)">
+                  <img :src="shotThumbs[item.shot]" alt="" draggable="false" :style="{ filter: cameraFilter }">
+                </button>
+                </li>
+              </ol>
+              <h4 class="spare-title">Spare takes <span>not printed</span></h4>
+              <ol class="reorder-grid spare-grid" aria-label="Spare takes">
+                <li v-for="item in spareSlots" :key="item.shot" class="reorder-slot">
+                  <button type="button" class="reorder-card" :class="{ 'is-lifted': dragging === item.slot, 'is-picked': picked === item.slot, 'is-spare': item.slot >= capturedShotCount }" :data-shot="item.shot" :aria-pressed="picked === item.slot" :aria-label="`${slotName(item.slot)[0].toUpperCase()}${slotName(item.slot).slice(1)}${item.slot < capturedShotCount ? ', printed' : ', not printed'}. Arrow keys move it.`" aria-describedby="reorder-hint" @pointerdown="onCardDown($event, item.slot)" @pointermove="onCardMove" @pointerup="onCardUp" @pointercancel="onCardUp($event, true)" @click="onCardTap(item.slot)" @keydown="onCardKey($event, item.slot)">
+                  <img :src="shotThumbs[item.shot]" alt="" draggable="false" :style="{ filter: cameraFilter }">
+                </button>
+                </li>
+              </ol>
+            </div>
+            <p class="visually-hidden" aria-live="polite">{{ reorderNote }}</p>
+          </section>
+
           <fieldset v-if="panel === 'frames'" id="panel-frames" class="panel-fieldset" role="tabpanel" aria-labelledby="tab-frames" :disabled="isSaving">
             <legend class="visually-hidden">Pick a frame</legend>
             <div class="strip-design-grid"><button v-for="design in stripPreviews" :key="design.id" class="strip-design-choice" :class="{ 'is-selected': selectedStripDesign === design.id, 'is-unavailable': design.unavailable }" :aria-pressed="selectedStripDesign === design.id" :disabled="design.unavailable" @click="selectStripDesign(design.id)"><span class="design-thumbnail" :style="{ background: design.unavailable ? '#eee8d9' : design.paper }"><img v-if="!design.unavailable" :src="design.url" alt=""><span v-else class="design-unavailable">Vertical strip only</span><span v-if="selectedStripDesign === design.id" class="look-check" aria-hidden="true">✓</span></span><span class="look-name">{{ design.name }}</span><span class="look-tag">{{ design.description }}</span></button></div>
@@ -501,7 +686,7 @@ onBeforeUnmount(() => {
             <p class="design-guidance">Same photos, new arrangement. Artwork frames fit vertical strips only, so other layouts switch to Classic cream.</p>
           </fieldset>
 
-          <fieldset v-else id="panel-filters" class="panel-fieldset" :role="editingStrip ? 'tabpanel' : undefined" :aria-labelledby="editingStrip ? 'tab-filters' : undefined" :disabled="isSaving">
+          <fieldset v-else-if="panel === 'filters'" id="panel-filters" class="panel-fieldset" :role="editingStrip ? 'tabpanel' : undefined" :aria-labelledby="editingStrip ? 'tab-filters' : undefined" :disabled="isSaving">
             <legend class="visually-hidden">Choose a photo filter</legend>
             <p v-if="recommendations.length" class="pairing-note">Suggested for {{ selectedDesignName }}: {{ recommendations.map(pick => pick.name).join(', ') }}. {{ recommendations[0].reason }}</p>
             <div class="booth-filter-grid">
@@ -527,8 +712,8 @@ onBeforeUnmount(() => {
       <div class="booth-console">
         <div class="console-left">
           <button v-if="hasPhoto" type="button" class="console-pill retake-button" :class="{ confirming: confirmRetake }" :aria-label="confirmRetake ? 'Tap again to discard' : 'Retake'" @click="onRetake"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span class="pill-text">{{ confirmRetake ? 'Tap again' : 'Retake' }}</span></button>
-          <div v-else-if="isCapturing || isSaving" class="shot-tray" role="img" :aria-label="`${shotsTaken} of ${shotCount} photos taken`">
-            <span v-for="slot in shotCount" :key="slot" class="tray-slot" :class="{ filled: shotThumbs[slot - 1], next: isCapturing && slot === shotsTaken + 1 }"><img v-if="shotThumbs[slot - 1]" :src="shotThumbs[slot - 1]" alt="" :style="{ filter: cameraFilter }"><template v-else>{{ slot }}</template></span>
+          <div v-else-if="isCapturing || isSaving" class="shot-tray" role="img" :aria-label="`${shotsTaken} of ${plannedTakes} takes done`">
+            <span v-for="slot in plannedTakes" :key="slot" class="tray-slot" :class="{ filled: shotThumbs[slot - 1], next: isCapturing && slot === shotsTaken + 1 }"><img v-if="shotThumbs[slot - 1]" :src="shotThumbs[slot - 1]" alt="" :style="{ filter: cameraFilter }"><template v-else>{{ slot }}</template></span>
           </div>
           <button v-else ref="layoutButton" type="button" class="console-pill layout-button" :aria-expanded="layoutOpen" aria-controls="layout-grid" :aria-label="`Layout: ${summary}`" @click="toggleLayout">
             <span class="format-icon" :class="`is-${format.count === 1 ? 'single' : format.layout}`" aria-hidden="true"><i v-for="cell in format.count" :key="cell"></i></span>
@@ -611,13 +796,12 @@ onBeforeUnmount(() => {
 .booth-viewfinder video,.booth-viewfinder>img{display:block;width:100%;height:100%;object-fit:cover}
 .booth-viewfinder video.mirrored{transform:scaleX(-1)}
 .booth-viewfinder .booth-sample{opacity:.85}
-.booth-viewfinder.is-print{background:transparent;border-radius:2px;overflow:visible;box-shadow:none}
-.booth-viewfinder .booth-captured{object-fit:contain;filter:drop-shadow(0 10px 18px #000a);-webkit-touch-callout:none;transition:opacity .2s ease,filter .2s ease;animation:print-out 1.1s cubic-bezier(.32,.72,0,1) both}
+.booth-viewfinder.is-print{align-self:start;background:transparent;border-radius:2px;overflow:visible;box-shadow:none}
+.booth-viewfinder .booth-captured{object-fit:contain;filter:drop-shadow(0 10px 18px #000a);-webkit-touch-callout:none;transition:opacity .2s ease,filter .2s ease}
 .booth-viewfinder .booth-compare{position:absolute;inset:0;animation:none}
 .developing .booth-captured:not(.booth-compare){opacity:.72;filter:blur(1.5px) drop-shadow(0 10px 18px #000a)}
-@keyframes print-out{from{clip-path:inset(0 0 100% 0);translate:0 -24px}to{clip-path:inset(0 0 -40px 0);translate:0 0}}
 .viewfinder-corners{position:absolute;inset:18px;pointer-events:none;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}.viewfinder-corners i{height:24px;width:24px;border-color:#fff9;border-style:solid;border-width:1.5px 0 0 1.5px}.viewfinder-corners i:nth-child(2){justify-self:end;transform:rotate(90deg)}.viewfinder-corners i:nth-child(3){align-self:end;transform:rotate(-90deg)}.viewfinder-corners i:nth-child(4){align-self:end;justify-self:end;transform:rotate(180deg)}
-.print-slot{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:min(60%,300px);height:10px;border-radius:0 0 8px 8px;background:#0a0a0a;box-shadow:inset 0 -2px 0 #444;pointer-events:none;z-index:2}
+.print-slot{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:min(60%,300px);height:10px;transition:none;border-radius:0 0 8px 8px;background:#0a0a0a;box-shadow:inset 0 -2px 0 #444;pointer-events:none;z-index:2}
 
 /* Welcome card before the camera is on */
 .camera-permission{position:absolute;left:50%;top:50%;z-index:5;transform:translate(-50%,-50%);width:min(360px,calc(100% - 32px));max-height:calc(100% - 24px);overflow:auto;padding:26px 24px 20px;text-align:center;color:var(--ink);background:#f6efdfee;border-radius:10px;box-shadow:0 0 0 2px var(--brass),0 20px 50px -20px #000;backdrop-filter:blur(6px)}
@@ -800,6 +984,25 @@ onBeforeUnmount(() => {
 .design-unavailable{font-size:10px;line-height:1.4;color:var(--muted);text-align:center}
 .design-guidance,.design-source{color:var(--muted);font-size:11px;line-height:1.7;margin-top:16px}.design-source{font-size:10px;margin-top:12px}.design-source a{text-decoration:underline;text-underline-offset:3px}
 .layout-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.layout-grid .format-card{min-height:96px}
+.reorder-title{margin-top:22px;font-size:13px;font-weight:500;color:var(--ink)}
+.reorder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px;margin:10px 0 0;padding:0;list-style:none}
+.reorder-hint{margin-top:4px;color:var(--muted);font-size:12px;line-height:1.5}
+.reorder-slot{position:relative}
+.reorder-place{position:absolute;top:7px;left:7px;z-index:3;display:grid;place-items:center;width:30px;height:30px;border:2px solid #fffaf0;border-radius:50%;background:var(--green);color:#fffdf4;font-size:15px;font-weight:700;line-height:1;box-shadow:0 2px 6px rgba(31,49,40,.35);pointer-events:none}
+.reorder-card:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+.reorder-card{position:relative;display:block;width:100%;padding:0;border:2px solid transparent;border-radius:8px;background:none;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;transition:border-color .15s ease,box-shadow .15s ease,opacity .15s ease}
+.reorder-card img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;pointer-events:none}
+.reorder-card:hover{border-color:#dccfb4}
+.reorder-card.is-lifted{z-index:4;cursor:grabbing;border-color:var(--green);box-shadow:0 12px 24px rgba(31,49,40,.28)}
+.is-dragging .reorder-card{will-change:transform}
+.photos-panel{margin-bottom:18px}
+.reorder-grid.is-single{grid-template-columns:minmax(0,220px)}
+.spare-title{margin-top:18px;font-size:12px;font-weight:500;color:var(--ink)}.spare-title span{margin-left:6px;color:var(--muted);font-weight:400}
+.spare-grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+.reorder-card.is-spare{border:2px dashed #cdbd9c;opacity:.85}
+.reorder-card.is-spare.is-lifted,.reorder-card.is-spare.is-picked{opacity:1;border-style:solid}
+.reorder-card.is-picked{border-color:var(--green);box-shadow:0 0 0 3px rgba(51,77,64,.25)}
+.reorder-card:disabled{cursor:default;opacity:.6}
 .pairing{margin-top:18px;padding:13px 14px;border:1px solid #dccfb4;border-radius:8px;background:#efe5cf}.pairing p{font-size:12px;line-height:1.6;color:var(--muted)}.pairing strong{color:var(--ink);font-weight:500}
 .pairing-options{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .pairing-options button{min-height:44px;padding:0 14px;border:1px solid #dccfb4;border-radius:22px;background:#fffaf0;color:var(--ink);font-size:12px;transition:transform .16s var(--ease-out)}
