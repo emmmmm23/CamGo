@@ -440,6 +440,37 @@ test('captures a 2×2 grid when chosen before the shoot and keeps artwork frames
   assert.equal(camera.capturedLayout.value, 'grid', 'changing the picker later does not reshape a finished capture');
 });
 
+test('asks for the camera’s best mode, keeps a 4K single at full size and fits a 4K strip into one canvas', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = [];
+  const getUserMedia = navigator.mediaDevices.getUserMedia;
+  navigator.mediaDevices.getUserMedia = async constraints => { requests.push(constraints.video); return getUserMedia(constraints); };
+  Object.assign(video, { videoWidth: 4096, videoHeight: 3072 });
+  for (const count of [1, 4]) {
+    app.unmount();
+    shotCount.value = count;
+    app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount); return () => h('div'); } });
+    app.mount({});
+    camera.video.value = video;
+    await camera.startCamera();
+    // The first canvas a capture creates is the one holding every take.
+    const created = [];
+    const createCanvas = document.createElement;
+    document.createElement = (...args) => { const element = createCanvas(...args); created.push(element); return element; };
+    const session = camera.capturePhoto();
+    await advanceSeconds(t, count === 1 ? 0 : 18);
+    await session;
+    document.createElement = createCanvas;
+    const { width, height } = created[0];
+    if (count === 1) assert.deepEqual([width, height], [4096, 3072], 'a single photo keeps every pixel');
+    else {
+      assert.ok(width * height <= 16_777_216 && height <= 16_384, `a 6-take 4K strip fits a phone canvas (${width}×${height})`);
+      assert.ok(width > 1280, 'and still beats the old 1280px capture');
+    }
+  }
+  assert.ok(requests.every(video => video.width.ideal === 4096 && video.height.ideal === 3072 && video.aspectRatio.ideal === 4 / 3));
+});
+
 test('a single photo stays one shot even when strips get spare takes', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   app.unmount();

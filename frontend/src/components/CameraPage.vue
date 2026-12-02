@@ -458,7 +458,21 @@ onMounted(() => {
     .call(() => { curtains.forEach(curtain => curtain.style.removeProperty('width')); controls.forEach(control => control.style.removeProperty('transform')); });
 });
 // Countdown digits punch in; each shot jolts the stage and drops a print in the tray.
+// The live window's light swells on each countdown beat and flares with each shot, so the glow always means something.
+const glow = (from, duration) => { if (!calm() && stageFrame.value) animate(stageFrame.value, { '--glow': [from, 1], duration, ease: 'outQuad' }); };
+watch(() => cameraReady.value && !hasPhoto.value, async live => {
+  if (!live || calm()) return;
+  await nextTick();
+  const finder = stageFrame.value?.querySelector('.booth-viewfinder.is-live');
+  if (!finder) return;
+  animate(finder, { scale: [.98, 1], opacity: [.6, 1], duration: 500, ease: 'outQuad' });
+  animate(stageFrame.value, { '--glow': [0, 1], duration: 900, ease: 'outQuad' });
+  const corners = finder.querySelector('.viewfinder-corners');
+  if (corners) animate(corners, { opacity: [0, 1], duration: 500, delay: 200, ease: 'outQuad' });
+});
+watch(flashKey, key => { if (key) glow(1.8, 700); });
 watch(countdown, value => {
+  if (value) glow(1.3, 600);
   if (value && !calm() && countNumber.value) animate(countNumber.value, { scale: [1.7, 1], opacity: [0, 1], ease: 'outElastic(1, .55)', duration: 650 });
 }, { flush: 'post' });
 watch(shotsTaken, (taken, previous) => {
@@ -550,8 +564,8 @@ onBeforeUnmount(() => {
       </ol>
 
       <div class="booth-stage">
-        <section ref="stageFrame" class="stage-frame" aria-label="Camera and photo capture" @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="cancelGesture" @pointerleave="cancelGesture" @contextmenu="hasPhoto && $event.preventDefault()">
-          <div class="booth-viewfinder" :class="{ 'is-print': hasPhoto, developing: hasPhoto && isSaving }" :style="{ '--ratio': frameRatio }">
+        <section ref="stageFrame" class="stage-frame" :class="{ 'is-live': cameraReady && !hasPhoto }" aria-label="Camera and photo capture" @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="cancelGesture" @pointerleave="cancelGesture" @contextmenu="hasPhoto && $event.preventDefault()">
+          <div class="booth-viewfinder" :class="{ 'is-print': hasPhoto, 'is-live': cameraReady && !hasPhoto, developing: hasPhoto && isSaving }" :style="{ '--ratio': frameRatio }">
             <video ref="video" :class="{ mirrored: facingMode === 'user' }" :hidden="!cameraReady || hasPhoto" :style="{ filter: cameraFilter }" aria-label="Live camera preview with your selected filter" autoplay playsinline muted @loadedmetadata="onVideoMeta"></video>
             <FilterFinish v-if="cameraReady && !hasPhoto" :filter="activeFilter" :width="video?.videoWidth || 1280" :height="video?.videoHeight || 960" :seed="shotsTaken + 1" />
             <img v-if="hasPhoto" class="booth-captured" :src="photoUrl" :alt="capturedShotCount > 1 ? `Your ${summary} with the ${selectedLook.name} filter` : `Your photo with the ${selectedLook.name} filter`" draggable="false" @load="onPrintLoad">
@@ -797,6 +811,14 @@ onBeforeUnmount(() => {
 .booth-viewfinder video,.booth-viewfinder>img{display:block;width:100%;height:100%;object-fit:cover}
 .booth-viewfinder video.mirrored{transform:scaleX(-1)}
 .booth-viewfinder .booth-sample{opacity:.85}
+.stage-frame{--glow:1}
+/* The live camera is a lit booth window: brass bezel, warm glow, a spotlight on the stage and a soft vignette. --glow is driven by anime.js. */
+/* Less padding while live so the preview itself gets the room; the thin bezel needs only a few pixels. */
+.stage-frame.is-live{padding:6px}
+.stage-frame.is-live{background:radial-gradient(ellipse 70% 62% at 50% 50%,#f3d58c0d,#0000 72%),var(--interior);background:radial-gradient(ellipse 70% 62% at 50% 50%,color-mix(in srgb,#f3d58c calc(var(--glow) * 5%),#0000),#0000 72%),var(--interior)}
+.booth-viewfinder.is-live{box-shadow:0 0 0 2px #141714,0 0 0 4px #b8925acc,0 0 22px 2px #f3d58c1f,0 20px 40px -18px #000;box-shadow:0 0 0 2px #141714,0 0 0 4px #b8925acc,0 0 calc(var(--glow) * 22px) calc(var(--glow) * 2px) color-mix(in srgb,#f3d58c calc(var(--glow) * 12%),#0000),0 20px 40px -18px #000}
+.booth-viewfinder.is-live::before{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:radial-gradient(ellipse at center,#0000 58%,#00000026 100%)}
+.is-live .viewfinder-corners i{border-color:#f3d58ca6}
 .booth-viewfinder.is-print{align-self:start;background:transparent;border-radius:2px;overflow:visible;box-shadow:none}
 .booth-viewfinder .booth-captured{object-fit:contain;filter:drop-shadow(0 10px 18px #000a);-webkit-touch-callout:none;transition:opacity .2s ease,filter .2s ease}
 .booth-viewfinder .booth-compare{position:absolute;inset:0;animation:none}
