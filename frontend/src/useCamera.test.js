@@ -440,7 +440,22 @@ test('captures a 2×2 grid when chosen before the shoot and keeps artwork frames
   assert.equal(camera.capturedLayout.value, 'grid', 'changing the picker later does not reshape a finished capture');
 });
 
-for (const [count, takes] of [[1, 3], [3, 5]]) {
+test('a single photo stays one shot even when strips get spare takes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  app.unmount();
+  shotCount.value = 1;
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount); return () => h('div'); } });
+  app.mount({});
+  camera.video.value = video;
+  await camera.startCamera();
+  await camera.capturePhoto();
+  pendingBlob(new Blob(['single'], { type: 'image/jpeg' }));
+  assert.equal(drawn.length, 1);
+  assert.equal(canvas.height, 960);
+  assert.equal(camera.reorderShots([0]), false, 'nothing to swap');
+});
+
+for (const [count, takes] of [[3, 5], [4, 6]]) {
   test(`a ${count}-photo session shoots ${takes} takes, prints the first ${count}, and can swap a spare in`, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     app.unmount();
@@ -448,24 +463,20 @@ for (const [count, takes] of [[1, 3], [3, 5]]) {
     app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount); return () => h('div'); } });
     app.mount({});
     camera.video.value = video;
-    const created = [];
-    const createCanvas = document.createElement;
-    document.createElement = (...args) => { const element = createCanvas(...args); created.push(element); return element; };
     await camera.startCamera();
     const session = camera.capturePhoto();
     await advanceSeconds(t, 3 * takes);
     await session;
     pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
     assert.equal(drawn.length, takes, 'every take is a fresh frame from the camera');
-    assert.equal(canvas.height, count === 1 ? 960 * takes : 960 * takes + 45 * (takes + 1), 'spare takes are stacked under the printed rows');
-    if (count === 1) assert.equal(created.at(-1).height, 960, 'a single print shows only the chosen take');
+    assert.equal(canvas.height, 960 * takes + 45 * (takes + 1), 'spare takes are stacked under the printed rows');
     assert.equal(camera.capturedShotCount.value, count);
     const slots = new Map();
     context.getImageData = (x, y) => ({ photo: slots.has(y) ? slots.get(y) : y });
     context.putImageData = (image, x, y) => slots.set(y, image.photo);
     const swapped = [takes - 1, ...Array.from({ length: takes - 2 }, (_, slot) => slot + 1), 0];
     assert.equal(camera.reorderShots(swapped), true, 'a spare can swap into the print');
-    const top = shot => (count === 1 ? 0 : 45) + shot * (count === 1 ? 960 : 1005);
+    const top = shot => 45 + shot * 1005;
     assert.equal(slots.get(top(0)), top(takes - 1), 'the last spare now fills the first printed slot');
     assert.equal(slots.get(top(takes - 1)), top(0), 'the replaced photo becomes a spare');
     pendingBlob(new Blob(['swapped'], { type: 'image/jpeg' }));
