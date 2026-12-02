@@ -300,10 +300,10 @@ test('ignores an older design export that finishes after a newer choice', async 
 });
 
 test('offers web-sourced retro frames and the requested old-photo filters', () => {
-  for (const id of ['retro-instant', 'retro-postage', 'retro-cinema']) {
+  for (const id of ['retro-instant', 'retro-postage', 'retro-cinema', 'retro-victorian']) {
     assert.ok(stripDesigns.find(design => design.id === id)?.frame, `${id} must use the downloaded frame artwork`);
   }
-  for (const id of ['retro77', 'matte', 'silver', 'oldphoto', 'grunge', 'disposable']) {
+  for (const id of ['retro77', 'matte', 'silver', 'oldphoto', 'grunge', 'disposable', 'clarendon', 'gingham', 'valencia', 'nashville']) {
     assert.ok(filterEffects[id], `${id} must be an available filter`);
   }
 });

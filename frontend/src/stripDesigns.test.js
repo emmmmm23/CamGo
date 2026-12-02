@@ -12,7 +12,7 @@ test('every design keeps each photo in place and filters photos without filterin
     const savedFilters = [];
     const context = {
       filter: 'none', scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
-      closePath() {}, fill() {}, stroke() {}, bezierCurveTo() {}, fillText() {},
+      closePath() {}, fill() {}, stroke() {}, bezierCurveTo() {}, fillText() {}, rect() {},
       save() { savedFilters.push(this.filter); },
       restore() { this.filter = savedFilters.pop(); },
       drawImage(...args) { draws.push({ args, filter: this.filter }); },
@@ -50,7 +50,7 @@ function recordingContext(draws) {
   const saved = [];
   return {
     filter: 'none', scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
-    closePath() {}, fill() {}, stroke() {}, bezierCurveTo() {}, fillText() {},
+    closePath() {}, fill() {}, stroke() {}, bezierCurveTo() {}, fillText() {}, rect() {},
     save() { saved.push(this.filter); }, restore() { this.filter = saved.pop(); },
     drawImage(...args) { draws.push({ args, filter: this.filter }); },
   };
@@ -64,7 +64,7 @@ test('arranges four photos in a 2×2 grid and three or four in a row without str
     { layout: 'row', count: 4, width: 4 * 1280 + 5 * 45, cells: [[45, 45], [1370, 45], [2695, 45], [4020, 45]] },
     { layout: 'row', count: 3, width: 3 * 1280 + 4 * 45, cells: [[45, 45], [1370, 45], [2695, 45]] },
   ];
-  for (const { layout, count, width, cells } of cases) for (const designId of ['classic', 'midnight', 'chiikawa']) {
+  for (const { layout, count, width, cells } of cases) for (const designId of ['classic', 'midnight', 'chiikawa', 'film']) {
     const draws = [];
     globalThis.document = { createElement: () => ({ getContext: () => recordingContext(draws) }) };
     const output = createStripCanvas({ canvas: source, width: 1280, height: 960, border: 45, count, layout, artwork }, designId, undefined, 'sepia(1)');
@@ -78,6 +78,21 @@ test('arranges four photos in a 2×2 grid and three or four in a row without str
       assert.ok(args[6] + args[8] <= output.height);
     });
     if (designId === 'chiikawa') assert.equal(draws.find(draw => draw.args[0] === artwork.chiikawa).filter, 'none');
+  }
+});
+
+test('punches film sprocket holes only in the margins along the film’s long edges', () => {
+  for (const [layout, count] of [['strip', 3], ['grid', 4], ['row', 4]]) {
+    const holes = [];
+    const context = { ...recordingContext([]), rect(...box) { holes.push(box); } };
+    globalThis.document = { createElement: () => ({ getContext: () => context }) };
+    const output = createStripCanvas({ canvas: { width: 1370, height: 4065 }, width: 1280, height: 960, border: 45, count, layout }, 'film', undefined);
+    assert.ok(holes.length > 10, `${layout} has sprocket holes`);
+    // A row's photo band is 960 tall plus a 45 margin above and below; captions sit underneath it.
+    const inMargin = ([x, y, w, h]) => layout === 'row'
+      ? y >= 0 && (y + h <= 45 || (y >= 1005 && y + h <= 1050))
+      : x >= 0 && (x + w <= 45 || (x >= output.width - 45 && x + w <= output.width));
+    for (const hole of holes) assert.ok(inMargin(hole), `${layout} hole at ${hole} stays in the margin`);
   }
 });
 

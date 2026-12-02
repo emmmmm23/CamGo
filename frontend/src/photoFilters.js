@@ -11,6 +11,11 @@ export const photoFilters = [
   { id: 'oldphoto', name: 'Old photo', note: 'Like finding a favorite in an old album.', tag: 'Aged & grainy', css: 'sepia(.7) contrast(.82) saturate(.6) brightness(1.06)', finish: { grain: .16, vignette: .25 } },
   { id: 'grunge', name: 'Grunge vintage', note: 'A little worn. A lot of character.', tag: 'Dust & scratches', css: 'sepia(.4) saturate(.48) contrast(1.18) brightness(.96)', finish: { grain: .3, vignette: .4, distressed: true } },
   { id: 'disposable', name: 'Disposable', note: 'The last few frames on a summer roll.', tag: 'Grain & light leak', css: 'sepia(.2) saturate(.9) contrast(1.12) brightness(1.04)', finish: { grain: .18, vignette: .16, lightLeak: true } },
+  { id: 'clarendon', name: 'Bright pop', note: 'Crisp, punchy, and full of life.', tag: 'Vivid & cool', css: 'contrast(1.2) saturate(1.35)', finish: { tint: '#7fbbe3', blend: 'overlay', opacity: .2 } },
+  { id: 'gingham', name: 'Pastel', note: 'Gentle colors with a soft haze.', tag: 'Soft & airy', css: 'brightness(1.05) hue-rotate(-10deg)', finish: { tint: '#e6e6fa', blend: 'soft-light', opacity: 1 } },
+  { id: 'valencia', name: 'Sunbleached', note: 'Washed-out highlights, like an old summer snapshot.', tag: 'Faded & mellow', css: 'contrast(1.08) brightness(1.08) sepia(.08)', finish: { tint: '#3a0339', blend: 'exclusion', opacity: .5 } },
+  // shortcut: keeps CSSgram's peach darken layer and drops its faint blue lighten layer; add multi-layer finishes if it looks off.
+  { id: 'nashville', name: 'Peach', note: 'A sweet peachy tint, softly faded.', tag: 'Pink & peachy', css: 'sepia(.2) contrast(1.2) brightness(1.05) saturate(1.2)', finish: { tint: '#f7b099', blend: 'darken', opacity: .56 } },
 ];
 
 export const filterEffects = Object.fromEntries(photoFilters.map(filter => [filter.id, filter.css]));

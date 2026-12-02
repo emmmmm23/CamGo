@@ -22,3 +22,6 @@ Downloaded 2026-11-11. Frame artwork is bundled locally and adapted to the captu
 - **Golden cinema**: wuenjia, Lux `red_carpet.png`. MIT, Copyright (c) 2026 wuenjia. Original PNG retained as `retro/cinema.png`; full notice in `retro/LUX-LICENSE.txt`. The original event-name header is omitted; photo cells are repeated for the selected take count; a Capturo caption is added.
   - https://github.com/enjiawu/lux/blob/main/frontend/public/frames/red_carpet.png
   - https://github.com/enjiawu/lux/blob/main/LICENSE
+- **Victorian scroll**: Firkin, "Vintage frame 20", via Openclipart. Public domain / CC0 1.0. Downloaded 2026-12-02 and retained as `retro/vintage-frame.svg`. Its width and height are set to the viewBox (originally millimetres) for correct Canvas slicing. Each photo row repeats three of the side scroll motifs, so the ornaments tile instead of stretching. A Capturo caption is added below.
+  - https://openclipart.org/detail/293743/vintage-frame-20
+- **Film strip** is a Capturo design drawn in code (black film stock with sprocket holes). The CC0 film-strip vectors on FreeSVG were curved, so none suited a straight strip.
