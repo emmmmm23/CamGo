@@ -4,7 +4,7 @@ import { filterEffects } from './photoFilters.js';
 import { clipExtension, makeTimelapse, startClipRecording } from './motionClip.js';
 export { filterEffects } from './photoFilters.js';
 
-export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording, timelapse = makeTimelapse } = {}) {
+export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording, timelapse = makeTimelapse, spareTakes = 2 } = {}) {
   const video = ref(null);
   const cameraStatus = ref('Choose your look, then enable your camera when you’re ready.');
   const cameraReady = ref(false);
@@ -36,6 +36,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   let renderedFilter;
   let comparison;
   let activeClip;
+  // Kept beside photoUrl so Share can hand iOS a file without awaiting first (Safari drops the tap otherwise).
+  let photoBlob;
   let clipTimer;
 
   const printOptions = (capture, caption = customCaption.value) => ({
@@ -56,7 +58,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   function clearPhoto() {
     designRevision++;
     if (photoUrl.value) URL.revokeObjectURL(photoUrl.value);
-    photoUrl.value = ''; hasPhoto.value = false;
+    photoUrl.value = ''; hasPhoto.value = false; photoBlob = undefined;
     capturedStrip = undefined;
     comparison?.url.then(url => url && URL.revokeObjectURL(url));
     comparison = undefined;
@@ -169,12 +171,14 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   async function capturePhoto() {
     if (!video.value?.videoWidth || !stream || !cameraReady.value || hasPhoto.value || isSaving.value || isCapturing.value) return;
     const count = [3, 4].includes(shotCount.value) ? shotCount.value : 1;
+    // Spare takes are stacked under the printed rows, so people can swap a better one in afterwards.
+    const takes = count + spareTakes;
     const width = video.value.videoWidth;
     const height = video.value.videoHeight;
     const border = count > 1 ? Math.round(width * .035) : 0;
     const canvas = document.createElement('canvas');
     canvas.width = width + border * 2;
-    canvas.height = height * count + border * (count + 1);
+    canvas.height = height * takes + border * (takes + 1);
     const context = canvas.getContext('2d');
     if (!context) { cameraStatus.value = 'Photo capture is unavailable in this browser. Try another browser.'; return; }
     if (!('filter' in context) && cameraFilter.value !== 'none') {
@@ -204,9 +208,9 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         context.fillStyle = '#fffdf4';
         context.fillRect(0, 0, canvas.width, canvas.height);
       }
-      for (let shot = 0; shot < count; shot++) {
-        if (count > 1 || withClip) {
-          cameraStatus.value = count > 1 ? `Get ready for photo ${shot + 1} of ${count}.` : 'Recording your motion clip. Smile at zero!';
+      for (let shot = 0; shot < takes; shot++) {
+        if (takes > 1 || withClip) {
+          cameraStatus.value = takes > 1 ? `Get ready for take ${shot + 1} of ${takes}.` : 'Recording your motion clip. Smile at zero!';
           if (!await runCountdown(id)) return;
         }
         context.save();
@@ -223,7 +227,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
       isSaving.value = true;
       cameraStatus.value = count > 1 ? 'Printing your strip…' : 'Printing your photo…';
       const layout = count > 1 && stripLayouts.some(item => item.id === stripLayout.value && item.counts.includes(count)) ? stripLayout.value : 'strip';
-      const strip = { canvas, width, height, count, border, layout, takenAt: new Date(), artwork: count > 1 ? await loadStripArtwork() : {} };
+      const strip = { canvas, width, height, count, takes, border, layout, takenAt: new Date(), artwork: count > 1 ? await loadStripArtwork() : {} };
       if (id !== captureId) return;
       const options = printOptions(strip);
       const previews = count > 1 ? makePreviews(strip, effect, options) : [];
@@ -232,7 +236,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         if (id !== captureId) return;
         isSaving.value = false;
         if (!blob) { cameraStatus.value = 'We couldn’t save that moment. Please try again.'; return; }
-        clearPhoto(); photoUrl.value = URL.createObjectURL(blob); hasPhoto.value = true;
+        clearPhoto(); photoUrl.value = URL.createObjectURL(blob); photoBlob = blob; hasPhoto.value = true;
         capturedShotCount.value = count;
         capturedLayout.value = layout;
         capturedAt.value = strip.takenAt;
@@ -270,6 +274,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         const nextUrl = URL.createObjectURL(blob);
         URL.revokeObjectURL(photoUrl.value);
         photoUrl.value = nextUrl;
+        photoBlob = blob;
         selectedStripDesign.value = designId;
         customCaption.value = caption;
         renderedFilter = filter;
@@ -289,10 +294,24 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const current = stripDesigns.find(design => design.id === selectedStripDesign.value);
     selectStripDesign(supportsLayout(current, layout) ? current.id : 'classic', { onFail: restore });
   }
+  // Rearranges the takes in the original capture: order[slot] is the slot whose take goes there. The first `count` slots are printed;
+  // the rest are spares. Reprints, and restores the old order if that fails.
+  function reorderShots(order, { onFail } = {}) {
+    const count = capturedStrip?.takes;
+    if (!capturedStrip || !hasPhoto.value || count < 2 || order?.length !== count || new Set(order).size !== count || !order.every(slot => Number.isInteger(slot) && slot >= 0 && slot < count) || order.every((slot, index) => slot === index)) return false;
+    const { canvas, width, height, border } = capturedStrip;
+    const context = canvas.getContext('2d');
+    const y = shot => border + shot * (height + border);
+    const before = Array.from({ length: count }, (_, shot) => context.getImageData(border, y(shot), width, height));
+    const paint = frames => { frames.forEach((frame, shot) => context.putImageData(frame, border, y(shot))); capturedStrip.order = (capturedStrip.order || 0) + 1; };
+    paint(order.map(slot => before[slot]));
+    selectStripDesign(selectedStripDesign.value, { onFail: () => { paint(before); onFail?.(); } });
+    return true;
+  }
   // Unfiltered render of the current frame and layout, for hold-to-compare. Never replaces the finished photo.
   function renderComparison() {
     if (!capturedStrip || !hasPhoto.value) return Promise.resolve('');
-    const key = JSON.stringify([selectedStripDesign.value, capturedStrip.layout, dateStamp.value, customCaption.value]);
+    const key = JSON.stringify([selectedStripDesign.value, capturedStrip.layout, dateStamp.value, customCaption.value, capturedStrip.order]);
     if (comparison?.key === key) return comparison.url;
     comparison?.url.then(url => url && URL.revokeObjectURL(url));
     const revision = designRevision;
@@ -324,11 +343,9 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     try { return !!navigator.canShare?.({ files: [new File([''], 'capturo.jpg', { type: 'image/jpeg' })] }); } catch { return false; }
   }
   async function sharePhoto() {
-    if (!hasPhoto.value || isSaving.value) return;
-    const name = downloadName();
+    if (!hasPhoto.value || isSaving.value || !photoBlob) return;
     try {
-      const blob = await (await fetch(photoUrl.value)).blob();
-      await navigator.share({ files: [new File([blob], name, { type: 'image/jpeg' })], title: 'Capturo' });
+      await navigator.share({ files: [new File([photoBlob], downloadName(), { type: 'image/jpeg' })], title: 'Capturo' });
     } catch (error) {
       if (error?.name !== 'AbortError') cameraStatus.value = 'We couldn’t share that one. Download it instead, then share it from your photos.';
     }
@@ -336,7 +353,14 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   function downloadName() { return capturedShotCount.value > 1 ? `capturo-${selectedStripDesign.value}-${capturedLayout.value}.jpg` : 'capturo-moment.jpg'; }
   function clipName() { return downloadName().replace(/jpg$/, clip.value?.extension || 'webm'); }
   function retakePhoto() { cancelCapture(); clearPhoto(); cameraStatus.value = cameraReady.value ? 'Ready for one more take.' : 'Enable your camera to take another.'; }
+  // iOS pauses the preview (or ends the track) when the app is backgrounded; pick it back up on return.
+  function resumeCamera() {
+    if (document.visibilityState !== 'visible' || isStarting.value) return;
+    if (stream?.getVideoTracks()[0]?.readyState === 'ended') { if (!hasPhoto.value && !isCapturing.value) { stream = undefined; cameraReady.value = false; startCamera(); } return; }
+    if (cameraReady.value && video.value?.paused) video.value.play()?.catch(() => {});
+  }
   window.addEventListener('pagehide', stopCamera);
-  onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); stopCamera(); });
-  return { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, renderComparison };
+  document.addEventListener('visibilitychange', resumeCamera);
+  onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); document.removeEventListener('visibilitychange', resumeCamera); stopCamera(); });
+  return { spareTakes, video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, reorderShots, renderComparison };
 }

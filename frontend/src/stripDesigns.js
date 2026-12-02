@@ -154,7 +154,7 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
   const plan = count > 1 ? arrangement(capture) : null;
   // base = one strip column; sizes scale from it so every arrangement shares the strip's proportions.
   const base = plan?.base ?? source.width;
-  const nativeWidth = plan && !design.frame ? plan.bodyWidth : source.width;
+  const nativeWidth = plan && !design.frame ? plan.bodyWidth : count === 1 ? width : source.width;
   const stamp = count > 1 && options.date ? formatStampDate(options.date) : '';
   const caption = options.caption ?? design.caption;
   const captionFooter = count === 1 ? 0 : Math.round(base * (design.artwork ? .4 : .2));
@@ -163,7 +163,7 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
   outputWidth ??= nativeWidth;
   const scale = outputWidth / nativeWidth;
   canvas.width = outputWidth;
-  let nativeHeight = count === 1 ? source.height : plan.bodyHeight + footer;
+  let nativeHeight = count === 1 ? height : plan.bodyHeight + footer;
   if (count > 1 && design.frame) {
     const frame = capture.artwork?.[design.id];
     if (!frame) throw new Error('Frame artwork is unavailable. Choose another design.');
@@ -176,8 +176,9 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
   context.scale(scale, scale);
   if (count === 1) {
     if ('filter' in context) context.filter = effect;
-    context.drawImage(source, 0, 0);
-    drawPhotoFinish(context, 0, 0, source.width, source.height, effect);
+    // Only the first row is printed; any rows under it are spare takes.
+    context.drawImage(source, border, border, width, height, 0, 0, width, height);
+    drawPhotoFinish(context, 0, 0, width, height, effect);
     return canvas;
   }
   if (design.frame) { drawFrameStrip(context, capture, design, effect, stamp, caption); return canvas; }

@@ -28,7 +28,7 @@ beforeEach(() => {
   context = { filter: 'none', translate() {}, scale() {}, save() {}, restore() {}, fillRect() {}, drawImage: (...args) => drawn.push(args) };
   canvas = { getContext: () => context, toBlob: callback => { pendingBlob = callback; } };
   let created = 0;
-  globalThis.document = { createElement: () => {
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible', createElement: () => {
     if (!created++) return canvas;
     const drawing = {
       filter: 'none', translate() {}, scale() {}, save() {}, restore() {}, fillRect() {}, drawImage() { renderedEffects.push(this.filter); },
@@ -39,11 +39,11 @@ beforeEach(() => {
       createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }),
     };
     return { getContext: () => drawing, toBlob: callback => { pendingBlob = callback; }, toDataURL: () => 'data:image/jpeg;base64,cHJldmlldw==' };
-  } };
+  } });
   video = { videoWidth: 1280, videoHeight: 960, srcObject: null, play: async () => {} };
   activeFilter = ref('vintage');
   shotCount = ref(1);
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, undefined, undefined, undefined, { spareTakes: 0 }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
 });
@@ -384,7 +384,6 @@ test('shares the finished image as a file and ignores a dismissed share sheet', 
   const shared = [];
   navigator.canShare = data => data.files?.length === 1;
   navigator.share = async data => { shared.push(data); };
-  globalThis.fetch = async () => ({ blob: async () => new Blob(['jpeg'], { type: 'image/jpeg' }) });
   await camera.startCamera();
   camera.capturePhoto();
   pendingBlob(new Blob(['photo'], { type: 'image/jpeg' }));
@@ -400,7 +399,22 @@ test('shares the finished image as a file and ignores a dismissed share sheet', 
   await camera.sharePhoto();
   assert.match(camera.cameraStatus.value, /couldn’t share/);
   assert.equal(camera.hasPhoto.value, true, 'a failed share keeps the photo');
-  delete globalThis.fetch;
+});
+
+test('resumes the preview when returning to the page after iOS pauses it', async () => {
+  let plays = 0;
+  video.play = async () => { plays++; };
+  await camera.startCamera();
+  plays = 0;
+  video.paused = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(plays, 1);
+  track.readyState = 'ended';
+  track.dispatchEvent(new Event('ended'));
+  assert.equal(camera.cameraReady.value, false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await new Promise(setImmediate);
+  assert.equal(camera.cameraReady.value, true, 'an ended track is restarted on return');
 });
 
 test('captures a 2×2 grid when chosen before the shoot and keeps artwork frames to strips', async t => {
@@ -408,7 +422,7 @@ test('captures a 2×2 grid when chosen before the shoot and keeps artwork frames
   app.unmount();
   const layout = ref('grid');
   shotCount.value = 4;
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, layout); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, layout, undefined, undefined, { spareTakes: 0 }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
   await camera.startCamera();
@@ -425,6 +439,39 @@ test('captures a 2×2 grid when chosen before the shoot and keeps artwork frames
   layout.value = 'row';
   assert.equal(camera.capturedLayout.value, 'grid', 'changing the picker later does not reshape a finished capture');
 });
+
+for (const [count, takes] of [[1, 3], [3, 5]]) {
+  test(`a ${count}-photo session shoots ${takes} takes, prints the first ${count}, and can swap a spare in`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    app.unmount();
+    shotCount.value = count;
+    app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount); return () => h('div'); } });
+    app.mount({});
+    camera.video.value = video;
+    const created = [];
+    const createCanvas = document.createElement;
+    document.createElement = (...args) => { const element = createCanvas(...args); created.push(element); return element; };
+    await camera.startCamera();
+    const session = camera.capturePhoto();
+    await advanceSeconds(t, 3 * takes);
+    await session;
+    pendingBlob(new Blob(['print'], { type: 'image/jpeg' }));
+    assert.equal(drawn.length, takes, 'every take is a fresh frame from the camera');
+    assert.equal(canvas.height, count === 1 ? 960 * takes : 960 * takes + 45 * (takes + 1), 'spare takes are stacked under the printed rows');
+    if (count === 1) assert.equal(created.at(-1).height, 960, 'a single print shows only the chosen take');
+    assert.equal(camera.capturedShotCount.value, count);
+    const slots = new Map();
+    context.getImageData = (x, y) => ({ photo: slots.has(y) ? slots.get(y) : y });
+    context.putImageData = (image, x, y) => slots.set(y, image.photo);
+    const swapped = [takes - 1, ...Array.from({ length: takes - 2 }, (_, slot) => slot + 1), 0];
+    assert.equal(camera.reorderShots(swapped), true, 'a spare can swap into the print');
+    const top = shot => (count === 1 ? 0 : 45) + shot * (count === 1 ? 960 : 1005);
+    assert.equal(slots.get(top(0)), top(takes - 1), 'the last spare now fills the first printed slot');
+    assert.equal(slots.get(top(takes - 1)), top(0), 'the replaced photo becomes a spare');
+    pendingBlob(new Blob(['swapped'], { type: 'image/jpeg' }));
+    assert.equal(drawn.length, takes, 'swapping never reshoots');
+  });
+}
 
 async function captureStrip(t, count) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -499,6 +546,28 @@ test('rearranges a finished strip from its originals and falls back from strip-o
   assert.equal(camera.capturedLayout.value, 'grid');
 });
 
+test('reorders strip photos in place and swaps them back if the reprint fails', async t => {
+  await captureStrip(t, 3);
+  // Each slot of the strip canvas holds a photo, keyed by its top edge.
+  const slots = new Map();
+  context.getImageData = (x, y) => ({ photo: slots.has(y) ? slots.get(y) : y });
+  context.putImageData = (image, x, y) => slots.set(y, image.photo);
+  const top = shot => 45 + shot * 1005;
+  const order = () => [0, 1, 2].map(shot => slots.has(top(shot)) ? slots.get(top(shot)) : top(shot));
+  const drawsBefore = drawn.length;
+  assert.equal(camera.reorderShots([0, 1]), false, 'every photo needs a slot');
+  assert.equal(camera.reorderShots([0, 0, 1]), false, 'a photo cannot fill two slots');
+  assert.equal(camera.reorderShots([0, 1, 3]), false, 'no slot past the last');
+  assert.equal(camera.reorderShots([0, 1, 2]), false, 'the same order does nothing');
+  assert.equal(camera.reorderShots([1, 2, 0]), true);
+  pendingBlob(new Blob(['moved'], { type: 'image/jpeg' }));
+  assert.deepEqual(order(), [top(1), top(2), top(0)], 'each slot takes the photo it was given');
+  camera.reorderShots([2, 0, 1]);
+  pendingBlob(null);
+  assert.deepEqual(order(), [top(1), top(2), top(0)], 'a failed reprint restores the previous order');
+  assert.equal(drawn.length, drawsBefore, 'no new photos were taken');
+});
+
 test('ignores a grid for three photos and restores the layout if a rearrangement fails', async t => {
   await captureStrip(t, 3);
   camera.changeLayout('grid');
@@ -525,7 +594,7 @@ test('stamps the capture date on a strip and can remove it without retaking', as
   app.unmount();
   const stamp = ref(true);
   shotCount.value = 3;
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref('strip'), stamp); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref('strip'), stamp, undefined, { spareTakes: 0 }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
   const texts = [];
@@ -577,7 +646,7 @@ function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip', 
   app.unmount();
   const motionClip = ref(clipOn);
   shotCount.value = shots;
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip, timelapse }); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip, timelapse, spareTakes: 0 }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
   return motionClip;
