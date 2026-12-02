@@ -4,6 +4,9 @@ export const stripDesigns = [
   { id: 'retro-instant', name: 'Pinned instant', description: 'Vintage instant-paper frame.', paper: '#eee5d6', ink: '#67574a', caption: 'a little moment, pinned forever.', frame: '/assets/strip-designs/retro/instant-paper.svg', window: [.09466, .08443, .83069, .69868] },
   { id: 'retro-postage', name: 'Vintage postage', description: 'Scalloped edges & warm paper.', paper: '#ecdfc4', ink: '#665139', caption: 'postmarked memories.', frame: '/assets/strip-designs/retro/postage.png', window: [.06, .06, .88, .88] },
   { id: 'retro-cinema', name: 'Golden cinema', description: 'Red carpet & golden fireworks.', paper: '#21110c', ink: '#ecd59f', caption: 'a night at the pictures.', frame: '/assets/strip-designs/retro/cinema.png', window: [59 / 591, 291 / 1773, 473 / 591, 278 / 1773], cropTop: 246 / 1773, rowEnd: 602 / 1773, footerStart: 1507 / 1773 },
+  // Rows tile three scroll repeats (140 of 1102 px each), so the side ornaments never stretch.
+  { id: 'retro-victorian', name: 'Victorian scroll', description: 'Ornate scrollwork border.', paper: '#f6efdf', ink: '#3f342b', caption: 'framed like an heirloom.', frame: '/assets/strip-designs/retro/vintage-frame.svg', window: [120 / 822, 119 / 1102, 582 / 822, 863 / 1102], rowEnd: 539 / 1102, footerStart: 959 / 1102 },
+  { id: 'film', name: 'Film strip', description: 'Black film & sprocket holes.', paper: '#161412', ink: '#eee5d1', accent: '#eee5d1', caption: 'roll, camera, action.' },
   { id: 'classic', name: 'Classic cream', description: 'Simple, warm, timeless.', paper: '#fffdf4', ink: '#625848', accent: '#c8bda4', caption: 'the good old right now.' },
   { id: 'rose', name: 'Sweetheart', description: 'Blush pink & little hearts.', paper: '#f9dfe2', ink: '#893e50', accent: '#b55a70', caption: 'love these little moments.' },
   { id: 'midnight', name: 'Midnight', description: 'Deep ink & golden stars.', paper: '#26313c', ink: '#f0dfba', accent: '#d9b873', caption: 'a night to remember.' },
@@ -128,6 +131,21 @@ function drawMotif(context, design, x, y, size) {
   context.fill();
 }
 
+// Sprocket holes run along the film's long edges: left and right, or top and bottom for a horizontal row.
+function drawSprockets(context, design, W, H, border, horizontal) {
+  const holeW = border * .5, holeH = border * .36, step = border * .8;
+  context.fillStyle = design.accent;
+  context.globalAlpha = .85;
+  const length = horizontal ? W : H;
+  for (let at = step / 2; at < length; at += step) {
+    for (const edge of [border / 2, (horizontal ? H : W) - border / 2]) {
+      const [x, y, w, h] = horizontal ? [at - holeH / 2, edge - holeW / 2, holeH, holeW] : [edge - holeW / 2, at - holeH / 2, holeW, holeH];
+      context.beginPath(); context.roundRect ? context.roundRect(x, y, w, h, border * .04) : context.rect(x, y, w, h); context.fill();
+    }
+  }
+  context.globalAlpha = 1;
+}
+
 export function createStripCanvas(capture, designId, outputWidth, effect = 'none', options = {}) {
   const design = stripDesigns.find(item => item.id === designId);
   if (!design) throw new Error('Unknown strip design.');
@@ -174,7 +192,7 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
     context.drawImage(source, border, sourceY, width, height, x, y, width, height);
     context.restore();
     drawPhotoFinish(context, x, y, width, height, effect, shot + 1);
-    if (design.id !== 'classic' && shot % cols === 0) {
+    if (!['classic', 'film'].includes(design.id) && shot % cols === 0) {
       drawMotif(context, design, border / 2, y + height / 2, border * .3);
       drawMotif(context, design, W - border / 2, y + height / 2, border * .3);
     }
@@ -187,6 +205,8 @@ export function createStripCanvas(capture, designId, outputWidth, effect = 'none
     context.drawImage(artwork, (W - artWidth) / 2, H, artWidth, artHeight);
     drawMotif(context, design, W / 2 - base * .25, H + artHeight / 2, base * .022);
     drawMotif(context, design, W / 2 + base * .25, H + artHeight / 2, base * .022);
+  } else if (design.id === 'film') {
+    drawSprockets(context, design, W, H, border, capture.layout === 'row');
   } else if (design.id === 'classic') {
     context.strokeStyle = design.accent;
     context.lineWidth = Math.max(1, base * .001);

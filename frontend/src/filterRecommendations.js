@@ -18,6 +18,10 @@ export const filterTraits = {
   oldphoto: { tone: 'warm', era: 'antique', texture: .6, moods: ['nostalgic', 'candid'] },
   grunge: { tone: 'neutral', era: 'antique', texture: 1, moods: ['edgy', 'nostalgic'] },
   disposable: { tone: 'warm', era: 'retro', texture: .6, moods: ['playful', 'candid'] },
+  clarendon: { tone: 'cool', era: 'modern', texture: 0, moods: ['bright', 'fresh'] },
+  gingham: { tone: 'soft', era: 'modern', texture: 0, moods: ['dreamy', 'calm'] },
+  valencia: { tone: 'soft', era: 'retro', texture: 0, moods: ['nostalgic', 'calm'] },
+  nashville: { tone: 'rosy', era: 'retro', texture: 0, moods: ['romantic', 'cozy'] },
 };
 
 // tones: preferred first. texture: how much grain/wear suits the frame (0 = keep it clean).
@@ -25,6 +29,8 @@ export const designTraits = {
   'retro-instant': { tones: ['warm', 'soft'], era: 'retro', texture: .5, moods: ['candid', 'nostalgic'], palette: 'warm instant paper' },
   'retro-postage': { tones: ['warm', 'neutral'], era: 'antique', texture: .7, moods: ['nostalgic', 'timeless'], palette: 'aged postage paper' },
   'retro-cinema': { tones: ['mono', 'warm'], era: 'classic', texture: .2, moods: ['glamorous', 'dramatic'], palette: 'red carpet and gold' },
+  'retro-victorian': { tones: ['warm', 'mono'], era: 'antique', texture: .4, moods: ['timeless', 'romantic'], palette: 'Victorian scrollwork' },
+  film: { tones: ['mono', 'neutral'], era: 'classic', texture: .5, moods: ['candid', 'dramatic'], palette: 'black film stock' },
   classic: { tones: ['neutral', 'warm'], era: 'modern', texture: .2, moods: ['timeless', 'calm'], palette: 'cream border' },
   rose: { tones: ['rosy', 'warm'], era: 'modern', texture: 0, moods: ['romantic', 'bright'], palette: 'blush pink' },
   midnight: { tones: ['mono', 'cool'], era: 'classic', texture: .2, moods: ['dramatic', 'glamorous'], palette: 'deep ink and gold' },
