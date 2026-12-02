@@ -321,6 +321,8 @@ onMounted(() => {
   window.addEventListener('keydown', onKey);
   stageResize = new ResizeObserver(() => { if (effectsOpen.value) fitEffects(); });
   if (stageFrame.value) stageResize.observe(stageFrame.value);
+  // Already allowed on an earlier visit: skip the Enable camera card. Browsers without a 'camera' permission query keep the button.
+  navigator.permissions?.query({ name: 'camera' }).then(status => { if (status.state === 'granted') startCamera(); }).catch(() => {});
   if (calm() || !page.value) return;
   const curtains = [...page.value.querySelectorAll('.curtain')];
   const openWidth = `${curtains[0]?.offsetWidth || 0}px`;
