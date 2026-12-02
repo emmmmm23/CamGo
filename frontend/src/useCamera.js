@@ -4,6 +4,9 @@ import { filterEffects } from './photoFilters.js';
 import { clipExtension, makeTimelapse, startClipRecording } from './motionClip.js';
 export { filterEffects } from './photoFilters.js';
 
+// Largest canvas phone browsers will create (iOS Safari caps area at 16.7 MP and each side at 16,384 px).
+const MAX_CANVAS_AREA = 16_777_216, MAX_CANVAS_SIDE = 16_384;
+
 export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording, timelapse = makeTimelapse, spareTakes = 2 } = {}) {
   const video = ref(null);
   const cameraStatus = ref('Choose your look, then enable your camera when you’re ready.');
@@ -89,7 +92,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
       return;
     }
     try {
-      const incoming = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facingMode.value, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+      const incoming = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facingMode.value, width: { ideal: 4096 }, height: { ideal: 3072 }, aspectRatio: { ideal: 4 / 3 } }, audio: false });
       if (id !== requestId) { incoming.getTracks().forEach(track => track.stop()); return; }
       stream = incoming;
       incoming.getVideoTracks()[0].addEventListener('ended', () => {
@@ -173,9 +176,14 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const count = [3, 4].includes(shotCount.value) ? shotCount.value : 1;
     // Spare takes are stacked under the printed rows, so people can swap a better one in afterwards.
     const takes = count === 1 ? 1 : count + spareTakes; // a single photo is one shot; only strips get spares
-    const width = video.value.videoWidth;
-    const height = video.value.videoHeight;
-    const border = count > 1 ? Math.round(width * .035) : 0;
+    // Shoot at the camera's full resolution, scaled down only as far as the stacked takes (borders included) must be to fit one canvas.
+    const borderRatio = count > 1 ? .035 : 0;
+    const spanWidth = video.value.videoWidth * (1 + 2 * borderRatio);
+    const spanHeight = video.value.videoHeight * takes + video.value.videoWidth * borderRatio * (takes + 1);
+    const fit = Math.min(1, Math.sqrt(.98 * MAX_CANVAS_AREA / (spanWidth * spanHeight)), .98 * MAX_CANVAS_SIDE / spanHeight, .98 * MAX_CANVAS_SIDE / spanWidth);
+    const width = Math.round(video.value.videoWidth * fit);
+    const height = Math.round(video.value.videoHeight * fit);
+    const border = Math.round(width * borderRatio);
     const canvas = document.createElement('canvas');
     canvas.width = width + border * 2;
     canvas.height = height * takes + border * (takes + 1);
