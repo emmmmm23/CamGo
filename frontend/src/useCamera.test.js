@@ -684,11 +684,11 @@ function fakeRecorder({ startFails = false, emptyClip = false, type = 'video/mp4
   };
   return { log, startClip };
 }
-function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip', timelapse = async blob => blob } = {}) {
+function mountWithClip(startClip, { clipOn = true, shots = 1, layout = 'strip', timelapse = async blob => blob, stripClipMaker } = {}) {
   app.unmount();
   const motionClip = ref(clipOn);
   shotCount.value = shots;
-  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip, timelapse, spareTakes: 0 }); return () => h('div'); } });
+  app = renderer.createApp({ setup() { camera = useCamera(activeFilter, shotCount, ref(layout), ref(false), motionClip, { startClip, timelapse, stripClipMaker, spareTakes: 0 }); return () => h('div'); } });
   app.mount({});
   camera.video.value = video;
   return motionClip;
@@ -771,6 +771,39 @@ test('a 3-photo strip records one clip across every countdown and stops a second
   assert.equal(log.stopped, 1);
   assert.equal(camera.clip.value.status, 'ready');
   assert.equal(camera.clipName(), 'capturo-classic-strip.mp4');
+});
+
+test('the video strip plays each printed slot from 2 s before its shutter, following the photo order and design', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { startClip } = fakeRecorder();
+  const calls = [];
+  const stripClipMaker = async (blob, starts, compose) => {
+    const frame = compose([0, 1, 2].map(() => ({ videoWidth: 640, videoHeight: 480 })));
+    calls.push({ blob, starts, frame });
+    return new Blob(['strip video'], { type: 'video/webm' });
+  };
+  mountWithClip(startClip, { shots: 3, stripClipMaker });
+  await camera.startCamera();
+  const session = camera.capturePhoto();
+  await flush();
+  await advanceSeconds(t, 9);
+  await session;
+  pendingBlob(new Blob(['strip'], { type: 'image/jpeg' }));
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(camera.clip.value.status, 'ready');
+  await camera.makeVideoStrip();
+  assert.deepEqual(calls[0].starts, [1, 4, 7], 'shots at 3, 6 and 9 seconds');
+  assert.ok(calls[0].frame.getContext, 'composes a strip canvas');
+  assert.equal(camera.stripClip.value.status, 'ready');
+  assert.equal(camera.stripClipName(), 'capturo-classic-strip-video.webm');
+  context.getImageData = () => ({});
+  context.putImageData = () => {};
+  camera.reorderShots([2, 0, 1]);
+  pendingBlob(new Blob(['reordered'], { type: 'image/jpeg' }));
+  assert.equal(camera.stripClip.value, null, 'a new order makes the old video strip stale');
+  await camera.makeVideoStrip();
+  assert.deepEqual(calls[1].starts, [7, 1, 4]);
 });
 
 test('cancelling a strip session mid-way discards its clip', async t => {
