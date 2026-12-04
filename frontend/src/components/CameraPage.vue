@@ -64,7 +64,7 @@ const canRecordClip = clipSupported();
 const format = computed(() => formats.find(item => item.count === shotCount.value && (item.count === 1 || item.layout === stripLayout.value)));
 function chooseFormat(item) { shotCount.value = item.count; stripLayout.value = item.layout; }
 
-const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, reorderShots, renderComparison, spareTakes } = useCamera(activeFilter, shotCount, stripLayout, dateStamp, motionClip);
+const { video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, reorderShots, renderComparison, spareTakes, stripClip, makeVideoStrip, stripClipName } = useCamera(activeFilter, shotCount, stripLayout, dateStamp, motionClip);
 
 const step = computed(() => hasPhoto.value ? 3 : isCapturing.value || isSaving.value ? 2 : 1);
 const layoutWords = { strip: 'strip', grid: 'grid', row: 'row' };
@@ -742,6 +742,10 @@ onBeforeUnmount(() => {
             <a v-else class="download-pill" :download="downloadName()" :href="photoUrl" @click="onDownload">{{ justSaved ? 'Saved ✓' : clip ? 'Save image' : 'Download' }}<svg v-if="!justSaved" class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
             <a v-if="clip?.status === 'ready'" class="download-pill video-pill" :download="clipName()" :href="clip.url" @click="onSaveVideo">{{ justSavedVideo ? 'Saved ✓' : 'Save video' }}<svg v-if="!justSavedVideo" class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></a>
             <button v-else-if="clip && clip.status !== 'unavailable'" class="download-pill video-pill" type="button" disabled>Saving video…</button>
+            <template v-if="clip?.status === 'ready' && capturedShotCount > 1">
+              <a v-if="stripClip?.status === 'ready'" class="download-pill video-pill" :download="stripClipName()" :href="stripClip.url">Save video strip<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
+              <button v-else class="download-pill video-pill" type="button" :disabled="isSaving || stripClip?.status === 'making'" @click="makeVideoStrip">{{ stripClip?.status === 'making' ? 'Making video strip…' : stripClip?.status === 'failed' ? 'Retry video strip' : 'Video strip' }}</button>
+            </template>
           </template>
           <button v-else class="shutter" :aria-label="`${shotCount === 1 ? 'Take photo' : `Start ${summary}`}${motionClip && canRecordClip ? ' with motion clip' : ''}`" :disabled="!cameraReady || isSaving || isCapturing" @click="shoot"><span aria-hidden="true">Snap</span></button>
         </div>

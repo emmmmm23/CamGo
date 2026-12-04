@@ -1,13 +1,13 @@
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
 import { createStripCanvas, loadStripArtwork, stripDesigns, stripLayouts, supportsLayout } from './stripDesigns.js';
 import { filterEffects } from './photoFilters.js';
-import { clipExtension, makeTimelapse, startClipRecording } from './motionClip.js';
+import { clipExtension, makeStripClip, makeTimelapse, startClipRecording } from './motionClip.js';
 export { filterEffects } from './photoFilters.js';
 
 // Largest canvas phone browsers will create (iOS Safari caps area at 16.7 MP and each side at 16,384 px).
 const MAX_CANVAS_AREA = 16_777_216, MAX_CANVAS_SIDE = 16_384;
 
-export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording, timelapse = makeTimelapse, spareTakes = 2 } = {}) {
+export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('strip'), dateStamp = ref(false), motionClip = ref(false), { startClip = startClipRecording, timelapse = makeTimelapse, stripClipMaker = makeStripClip, spareTakes = 2 } = {}) {
   const video = ref(null);
   const cameraStatus = ref('Choose your look, then enable your camera when you’re ready.');
   const cameraReady = ref(false);
@@ -28,6 +28,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   const canSwitchCamera = ref(false);
   // Motion clip of the current single-photo take: { status: 'recording' | 'processing' | 'ready' | 'unavailable', url?, extension? }.
   const clip = ref(null);
+  // Video version of the printed strip, each slot playing its own take: { status: 'making' | 'ready' | 'failed', url?, extension? }.
+  const stripClip = ref(null);
   const cameraFilter = computed(() => filterEffects[activeFilter.value] || 'none');
   let stream;
   let requestId = 0;
@@ -42,6 +44,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   // Kept beside photoUrl so Share can hand iOS a file without awaiting first (Safari drops the tap otherwise).
   let photoBlob;
   let clipTimer;
+  // Real-time session clip and the second each take was shot, kept for the video strip.
+  let clipSource, clipMoments, stripClipRun = 0;
 
   const printOptions = (capture, caption = customCaption.value) => ({
     date: dateStamp.value ? capture.takenAt : null,
@@ -65,6 +69,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     capturedStrip = undefined;
     comparison?.url.then(url => url && URL.revokeObjectURL(url));
     comparison = undefined;
+    discardStripClip();
     stripPreviews.value = [];
     customCaption.value = null;
     selectedStripDesign.value = 'classic';
@@ -122,19 +127,27 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     }
   }
   // Owned by one capture: cancelled with it, released with it, and its URL revoked when the take is discarded.
+  function discardStripClip() {
+    stripClipRun++;
+    if (stripClip.value?.url) URL.revokeObjectURL(stripClip.value.url);
+    stripClip.value = null;
+  }
   function discardClip() {
     clearTimeout(clipTimer);
+    clipSource = clipMoments = undefined;
+    discardStripClip();
     activeClip?.cancel();
     activeClip = undefined;
     if (clip.value?.url) URL.revokeObjectURL(clip.value.url);
     clip.value = null;
   }
-  async function finishClip(id, recording) {
+  async function finishClip(id, recording, moments) {
     if (id !== captureId || recording !== activeClip) return;
     clip.value = { status: 'processing' };
     let blob;
     try { blob = await recording.stop(); } catch { /* reported below as unavailable */ }
     if (id !== captureId || recording !== activeClip) return;
+    if (blob?.size && moments.length > 1) { clipSource = blob; clipMoments = moments; }
     // Saved as a ~5.5-second timelapse; if that pass fails, the real-time clip is still worth keeping.
     if (blob?.size) blob = await timelapse(blob).catch(() => blob);
     if (id !== captureId || recording !== activeClip) return;
@@ -198,6 +211,8 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const mirror = facingMode.value === 'user';
     // One clip covers the whole session: every countdown, every still, and a second after the last one.
     const withClip = motionClip.value;
+    const moments = [];
+    let clipStart;
     isCapturing.value = true;
     shotsTaken.value = 0;
     try {
@@ -207,6 +222,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
           const recording = await startClip({ stream, effect, mirror });
           if (id !== captureId) { recording.cancel(); return; }
           activeClip = recording;
+          clipStart = Date.now();
         } catch {
           if (id !== captureId) return;
           clip.value = { status: 'unavailable' };
@@ -227,15 +243,16 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         else context.translate(border, border + shot * (height + border));
         context.drawImage(video.value, 0, 0, width, height);
         context.restore();
+        if (activeClip) moments.push((Date.now() - clipStart) / 1000);
         shotsTaken.value = shot + 1;
       }
       // Keep rolling for the reaction (2 s brings a single photo's clip to ~5 s); the photo doesn't wait for it.
-      if (activeClip) { const recording = activeClip; clipTimer = setTimeout(() => finishClip(id, recording), count === 1 ? 2000 : 1000); }
+      if (activeClip) { const recording = activeClip; clipTimer = setTimeout(() => finishClip(id, recording, moments), count === 1 ? 2000 : 1000); }
       isCapturing.value = false;
       isSaving.value = true;
       cameraStatus.value = count > 1 ? 'Printing your strip…' : 'Printing your photo…';
       const layout = count > 1 && stripLayouts.some(item => item.id === stripLayout.value && item.counts.includes(count)) ? stripLayout.value : 'strip';
-      const strip = { canvas, width, height, count, takes, border, layout, takenAt: new Date(), artwork: count > 1 ? await loadStripArtwork() : {} };
+      const strip = { canvas, width, height, count, takes, takeOrder: Array.from({ length: takes }, (_, take) => take), border, layout, takenAt: new Date(), artwork: count > 1 ? await loadStripArtwork() : {} };
       if (id !== captureId) return;
       const options = printOptions(strip);
       const previews = count > 1 ? makePreviews(strip, effect, options) : [];
@@ -287,6 +304,7 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
         customCaption.value = caption;
         renderedFilter = filter;
         stripPreviews.value = previews;
+        discardStripClip();
         isSaving.value = false;
         cameraStatus.value = capturedStrip.count > 1 ? `Your ${capturedStrip.layout} is ready. Download it or try another design or filter.` : 'Your photo is ready. Download it or try another filter.';
         onSaved?.();
@@ -312,10 +330,44 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
     const y = shot => border + shot * (height + border);
     const before = Array.from({ length: count }, (_, shot) => context.getImageData(border, y(shot), width, height));
     const paint = frames => { frames.forEach((frame, shot) => context.putImageData(frame, border, y(shot))); capturedStrip.order = (capturedStrip.order || 0) + 1; };
+    const takeOrder = capturedStrip.takeOrder;
     paint(order.map(slot => before[slot]));
-    selectStripDesign(selectedStripDesign.value, { onFail: () => { paint(before); onFail?.(); } });
+    capturedStrip.takeOrder = order.map(slot => takeOrder[slot]);
+    selectStripDesign(selectedStripDesign.value, { onFail: () => { paint(before); capturedStrip.takeOrder = takeOrder; onFail?.(); } });
     return true;
   }
+  // Each printed slot plays its take from 2 s before the shutter to 1 s after, in the current design, layout, and order.
+  // shortcut: the clip keeps the filter it was recorded with; re-render from an unfiltered clip if filters must follow later edits.
+  async function makeVideoStrip() {
+    if (!capturedStrip || !hasPhoto.value || capturedStrip.count < 2 || !clipSource || ['making', 'ready'].includes(stripClip.value?.status) || isSaving.value) return;
+    const strip = capturedStrip, designId = selectedStripDesign.value, options = printOptions(strip);
+    const starts = strip.takeOrder.slice(0, strip.count).map(take => Math.max(0, clipMoments[take] - 2));
+    stripClip.value = { status: 'making' };
+    const run = ++stripClipRun;
+    let frames, capture;
+    const compose = videos => {
+      if (!frames) {
+        const { videoWidth: width, videoHeight: height } = videos[0];
+        const border = Math.round(width * .035);
+        frames = document.createElement('canvas');
+        frames.width = width + border * 2;
+        frames.height = height * strip.count + border * (strip.count + 1);
+        capture = { ...strip, canvas: frames, width, height, border };
+      }
+      const context = frames.getContext('2d');
+      videos.forEach((video, shot) => context.drawImage(video, capture.border, capture.border + shot * (capture.height + capture.border), capture.width, capture.height));
+      // The clip already carries its filter and mirroring.
+      return createStripCanvas(capture, designId, undefined, 'none', options);
+    };
+    try {
+      const blob = await stripClipMaker(clipSource, starts, compose);
+      if (run !== stripClipRun) return;
+      stripClip.value = { status: 'ready', url: URL.createObjectURL(blob), extension: clipExtension(blob.type) };
+    } catch {
+      if (run === stripClipRun) stripClip.value = { status: 'failed' };
+    }
+  }
+  function stripClipName() { return downloadName().replace(/\.jpg$/, `-video.${stripClip.value?.extension || 'webm'}`); }
   // Unfiltered render of the current frame and layout, for hold-to-compare. Never replaces the finished photo.
   function renderComparison() {
     if (!capturedStrip || !hasPhoto.value) return Promise.resolve('');
@@ -370,5 +422,5 @@ export function useCamera(activeFilter, shotCount = ref(1), stripLayout = ref('s
   window.addEventListener('pagehide', stopCamera);
   document.addEventListener('visibilitychange', resumeCamera);
   onBeforeUnmount(() => { window.removeEventListener('pagehide', stopCamera); document.removeEventListener('visibilitychange', resumeCamera); stopCamera(); });
-  return { spareTakes, video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, reorderShots, renderComparison };
+  return { spareTakes, stripClip, makeVideoStrip, stripClipName, video, cameraStatus, cameraReady, isStarting, hasPhoto, photoUrl, isSaving, isCapturing, countdown, shotsTaken, capturedShotCount, capturedLayout, capturedAt, downloadName, clip, clipName, selectedStripDesign, customCaption, stripPreviews, cameraFilter, facingMode, canSwitchCamera, startCamera, switchCamera, canShare, sharePhoto, stopCamera, capturePhoto, cancelCapture, retakePhoto, selectStripDesign, changeLayout, reorderShots, renderComparison };
 }

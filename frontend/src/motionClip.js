@@ -118,6 +118,45 @@ export async function startClipRecording({ stream, effect = 'none', mirror = fal
   }
 }
 
+function waitFor(video, name, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${name}.`)), ms);
+    video.addEventListener(name, () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
+// Plays one copy of the session clip per strip slot, each from its own start (seconds), and records `compose(videos)`,
+// a canvas that lays the current frames into the strip, for `seconds`. Scaled to fit `maxSide` for the encoder.
+export async function makeStripClip(blob, starts, compose, { seconds = 3, fps = lowPowerDevice() ? 20 : 24, maxSide = lowPowerDevice() ? 960 : 1280 } = {}) {
+  const url = URL.createObjectURL(blob);
+  const videos = starts.map(() => Object.assign(document.createElement('video'), { muted: true, playsInline: true, preload: 'auto', src: url }));
+  let recording;
+  try {
+    await Promise.all(videos.map(async (video, index) => {
+      await waitFor(video, 'loadedmetadata', 5000);
+      video.currentTime = starts[index];
+      await waitFor(video, 'seeked', 5000);
+    }));
+    const first = compose(videos);
+    const scale = Math.min(1, maxSide / Math.max(first.width, first.height));
+    const canvas = makeCanvas(first.width * scale, first.height * scale);
+    const context = canvas.getContext('2d');
+    recording = recordCanvas(canvas, () => context.drawImage(compose(videos), 0, 0, canvas.width, canvas.height), fps);
+    await Promise.all(videos.map(video => video.play()));
+    await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+    const clip = await recording.stop();
+    recording = undefined;
+    if (!clip.size) throw new Error('The video strip came out empty.');
+    return clip;
+  } catch (error) {
+    recording?.cancel();
+    throw error;
+  } finally {
+    videos.forEach(video => { video.pause(); video.removeAttribute('src'); video.load(); });
+    URL.revokeObjectURL(url);
+  }
+}
+
 // Turns a real-time clip into a ~5.5-second timelapse by replaying it fast into a fresh recording.
 // Returns the original clip when it is already short or the browser can't replay it.
 export async function makeTimelapse(blob, { target = 5.5, fps = lowPowerDevice() ? 20 : 24 } = {}) {
@@ -126,10 +165,7 @@ export async function makeTimelapse(blob, { target = 5.5, fps = lowPowerDevice()
   video.muted = true;
   video.playsInline = true;
   video.src = url;
-  const once = (name, ms) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${name}.`)), ms);
-    video.addEventListener(name, () => { clearTimeout(timer); resolve(); }, { once: true });
-  });
+  const once = (name, ms) => waitFor(video, name, ms);
   let recording;
   try {
     await once('loadedmetadata', 5000);
