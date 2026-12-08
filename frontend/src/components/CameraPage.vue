@@ -586,7 +586,7 @@ onBeforeUnmount(() => {
             <FilterFinish v-if="cameraReady && !hasPhoto" :filter="activeFilter" :width="video?.videoWidth || 1280" :height="video?.videoHeight || 960" :seed="shotsTaken + 1" />
             <img v-if="hasPhoto" class="booth-captured" :src="photoUrl" :alt="capturedShotCount > 1 ? `Your ${summary} with the ${selectedLook.name} filter` : `Your photo with the ${selectedLook.name} filter`" draggable="false" @load="onPrintLoad">
             <img v-if="comparing && compareUrl" class="booth-captured booth-compare" :src="compareUrl" alt="The same photos without a filter" draggable="false">
-            <video v-if="hasPhoto && playingClip && previewUrl" class="booth-clip" :src="previewUrl" autoplay muted playsinline controls :aria-label="isStripSession ? 'Your video strip' : 'Your motion clip'" @ended="playingClip = false"></video>
+            <video v-if="hasPhoto && playingClip && previewUrl" class="booth-clip" :src="previewUrl" :loop="isStripSession" autoplay muted playsinline controls :aria-label="isStripSession ? 'Your video strip' : 'Your motion clip'" @ended="playingClip = false"></video>
             <img v-if="!cameraReady && !hasPhoto" class="booth-sample" src="/assets/coast.jpg" alt="Mountain lake showing a sample of your selected filter" :style="{ filter: cameraFilter }">
             <div v-if="cameraReady && !hasPhoto" class="viewfinder-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             <div v-if="countdown" class="countdown-overlay" aria-hidden="true">
