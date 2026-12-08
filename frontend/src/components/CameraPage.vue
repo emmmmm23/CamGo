@@ -484,6 +484,22 @@ watch(shotsTaken, (taken, previous) => {
 // Motion clip playback is always user-triggered and ends back on the photo.
 const playingClip = ref(false);
 watch(() => clip.value?.url, () => { playingClip.value = false; keptVideo.value = false; });
+// A strip previews as its video strip (made on first play); a single photo previews its clip.
+const isStripSession = computed(() => capturedShotCount.value > 1);
+const previewUrl = computed(() => isStripSession.value ? stripClip.value?.status === 'ready' && stripClip.value.url : clip.value?.url);
+const makingPreview = computed(() => playingClip.value && isStripSession.value && stripClip.value?.status === 'making');
+watch(() => stripClip.value?.status, status => { if (status !== 'ready' && status !== 'making') playingClip.value = false; });
+// A strip's video is its video strip: made on demand, then downloaded through the same link.
+async function saveVideoStrip() {
+  await makeVideoStrip();
+  if (stripClip.value?.status !== 'ready') return;
+  await nextTick();
+  page.value?.querySelector('a.video-pill')?.click();
+}
+function togglePreview() {
+  playingClip.value = !playingClip.value;
+  if (playingClip.value && isStripSession.value) makeVideoStrip();
+}
 watch(() => clip.value?.status, status => {
   if (status !== 'ready' || calm()) return;
   const actions = page.value?.querySelectorAll('.clip-action, .video-pill');
@@ -570,7 +586,7 @@ onBeforeUnmount(() => {
             <FilterFinish v-if="cameraReady && !hasPhoto" :filter="activeFilter" :width="video?.videoWidth || 1280" :height="video?.videoHeight || 960" :seed="shotsTaken + 1" />
             <img v-if="hasPhoto" class="booth-captured" :src="photoUrl" :alt="capturedShotCount > 1 ? `Your ${summary} with the ${selectedLook.name} filter` : `Your photo with the ${selectedLook.name} filter`" draggable="false" @load="onPrintLoad">
             <img v-if="comparing && compareUrl" class="booth-captured booth-compare" :src="compareUrl" alt="The same photos without a filter" draggable="false">
-            <video v-if="hasPhoto && playingClip && clip?.url" class="booth-clip" :src="clip.url" autoplay muted playsinline controls aria-label="Your motion clip" @ended="playingClip = false"></video>
+            <video v-if="hasPhoto && playingClip && previewUrl" class="booth-clip" :src="previewUrl" autoplay muted playsinline controls :aria-label="isStripSession ? 'Your video strip' : 'Your motion clip'" @ended="playingClip = false"></video>
             <img v-if="!cameraReady && !hasPhoto" class="booth-sample" src="/assets/coast.jpg" alt="Mountain lake showing a sample of your selected filter" :style="{ filter: cameraFilter }">
             <div v-if="cameraReady && !hasPhoto" class="viewfinder-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             <div v-if="countdown" class="countdown-overlay" aria-hidden="true">
@@ -596,7 +612,7 @@ onBeforeUnmount(() => {
           <span v-if="!hasPhoto && clip?.status === 'recording'" class="rec-indicator" role="status"><i aria-hidden="true"></i>Recording clip</span>
           <div v-if="hasPhoto && clip" class="clip-actions" aria-live="polite">
             <template v-if="clip.status === 'ready'">
-              <button type="button" class="clip-action" :aria-pressed="playingClip" @click="playingClip = !playingClip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path v-if="!playingClip" d="M8 5v14l11-7z"/><path v-else d="M4 5h16v14H4zM8 15l3-3 2 2 3-4 2 5"/></svg>{{ playingClip ? 'Show photo' : 'Play clip' }}</button>
+              <button type="button" class="clip-action" :aria-pressed="playingClip" :disabled="makingPreview || (isStripSession && isSaving)" @click="togglePreview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path v-if="!playingClip" d="M8 5v14l11-7z"/><path v-else d="M4 5h16v14H4zM8 15l3-3 2 2 3-4 2 5"/></svg>{{ makingPreview ? 'Making video strip…' : playingClip ? 'Show photo' : isStripSession ? 'Play video strip' : 'Play clip' }}</button>
             </template>
             <span v-else-if="clip.status === 'unavailable'" class="clip-note">Video unavailable · photo saved</span>
           </div>
@@ -740,12 +756,11 @@ onBeforeUnmount(() => {
           <template v-if="hasPhoto">
             <button v-if="isSaving" class="download-pill" disabled>Printing…</button>
             <a v-else class="download-pill" :download="downloadName()" :href="photoUrl" @click="onDownload">{{ justSaved ? 'Saved ✓' : clip ? 'Save image' : 'Download' }}<svg v-if="!justSaved" class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
-            <a v-if="clip?.status === 'ready'" class="download-pill video-pill" :download="clipName()" :href="clip.url" @click="onSaveVideo">{{ justSavedVideo ? 'Saved ✓' : 'Save video' }}<svg v-if="!justSavedVideo" class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></a>
-            <button v-else-if="clip && clip.status !== 'unavailable'" class="download-pill video-pill" type="button" disabled>Saving video…</button>
-            <template v-if="clip?.status === 'ready' && capturedShotCount > 1">
-              <a v-if="stripClip?.status === 'ready'" class="download-pill video-pill" :download="stripClipName()" :href="stripClip.url">Save video strip<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></a>
-              <button v-else class="download-pill video-pill" type="button" :disabled="isSaving || stripClip?.status === 'making'" @click="makeVideoStrip">{{ stripClip?.status === 'making' ? 'Making video strip…' : stripClip?.status === 'failed' ? 'Retry video strip' : 'Video strip' }}</button>
+            <template v-if="clip?.status === 'ready'">
+              <a v-if="!isStripSession || stripClip?.status === 'ready'" class="download-pill video-pill" :download="isStripSession ? stripClipName() : clipName()" :href="isStripSession ? stripClip.url : clip.url" @click="onSaveVideo">{{ justSavedVideo ? 'Saved ✓' : 'Save video' }}<svg v-if="!justSavedVideo" class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></a>
+              <button v-else class="download-pill video-pill" type="button" :disabled="isSaving || stripClip?.status === 'making'" @click="saveVideoStrip">{{ stripClip?.status === 'making' ? 'Making video…' : stripClip?.status === 'failed' ? 'Retry video' : 'Save video' }}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></button>
             </template>
+            <button v-else-if="clip && clip.status !== 'unavailable'" class="download-pill video-pill" type="button" disabled>Saving video…</button>
           </template>
           <button v-else class="shutter" :aria-label="`${shotCount === 1 ? 'Take photo' : `Start ${summary}`}${motionClip && canRecordClip ? ' with motion clip' : ''}`" :disabled="!cameraReady || isSaving || isCapturing" @click="shoot"><span aria-hidden="true">Snap</span></button>
         </div>
